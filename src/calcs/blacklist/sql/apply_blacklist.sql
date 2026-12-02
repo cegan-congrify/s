@@ -1,5 +1,5 @@
 -- DuckDB query, run against `rates` (the output of fraud_rate_escalation.sql).
--- Parameters: $multiplier (double), $min_payments (int)
+-- Parameters: $fraud_rate_threshold (double), $n_payments_lower_bound (int)
 
 with flagged as (
 
@@ -7,6 +7,7 @@ with flagged as (
         ,   coalesce(
                 var_fraud_rate >= $fraud_rate_threshold
                 and var_payments >= $n_payments_lower_bound
+                and has_full_window
             ,   false
             ) as breached
     from black_list_df

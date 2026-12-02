@@ -9,6 +9,7 @@ with daily as (
         ,   count(*)               as num_payments
         ,   sum(hard_fraud)        as num_hard_fraud
     from df
+    where var_value is not null
     group by 1, 2
 
 ) , calendar as (
@@ -53,6 +54,12 @@ select  var_value
     ,   case when all_payments = 0 then 0 else all_hard_fraud / all_payments end as all_fraud_rate
     ,   case when var_hard_fraud = 0 then 0 else var_fraud_rate / all_fraud_rate end as fraud_rate_multiplier
 
+    -- true once this var_value has $trailing_days days of history. Before that its trailing
+    -- rate comes from a partial window, so apply_blacklist.sql won't let it trigger a block.
+    -- The rows are still kept so their payments and frauds count in the totals.
+    ,   processed_on_date >= min(processed_on_date) over (partition by var_value)
+                             + to_days($trailing_days::int)  as has_full_window
+
 from filled
 window
     var_trail as (
@@ -64,9 +71,5 @@ window
         order by processed_on_date
         range between to_days($trailing_days::int) preceding and interval 1 day preceding
     )
- 
--- drop each var_value's first $trailing_days days, where its trailing window isn't full yet.
--- qualify filters after the windows are calculated, so those days still feed later windows.
-qualify processed_on_date >= min(processed_on_date) over (partition by var_value) + to_days($trailing_days::int)
-    and var_value is not null
+
 order by processed_on_date, var_value
