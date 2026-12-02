@@ -1,0 +1,6 @@
+pandas
+clickhouse_connect
+duckdb
+pyarrow
+plotly
+nbformat>=4.2.0
