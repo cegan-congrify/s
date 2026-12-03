@@ -48,7 +48,7 @@ class BlackListTimeSeries(pd.DataFrame):
             opacity=0.5,
         ), secondary_y=True)
 
-        fig.update_yaxes(title_text="Hard fraud rate", tickformat=".1%", secondary_y=False)
+        fig.update_yaxes(title_text="Hard fraud rate", tickformat=".2%", secondary_y=False)
         fig.update_yaxes(title_text="Count prevented", showgrid=False, secondary_y=True)
         fig.update_layout(barmode="group", hovermode="x unified")
 

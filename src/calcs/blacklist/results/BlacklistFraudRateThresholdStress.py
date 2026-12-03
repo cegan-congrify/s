@@ -43,6 +43,6 @@ class BlacklistFraudRateThresholdStress(pd.DataFrame):
         fig.update_yaxes(title_text="Hard fraud rate", tickformat=".1%", secondary_y=False)
         fig.update_yaxes(title_text="Count prevented", showgrid=False, secondary_y=True)
         fig.update_layout(barmode="group", hovermode="x unified")
-        fig.update_xaxes(title_text="Fraud Rate Threshold", tickformat=".1%")
+        fig.update_xaxes(title_text="Fraud Rate Threshold", tickformat=".2%")
 
         return fig

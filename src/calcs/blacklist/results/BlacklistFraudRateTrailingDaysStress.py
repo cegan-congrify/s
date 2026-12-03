@@ -40,7 +40,7 @@ class BlacklistFraudRateTrailingDaysStress(pd.DataFrame):
             opacity=0.5,
         ), secondary_y=True)
 
-        fig.update_yaxes(title_text="Fraud rate", tickformat=".1%", secondary_y=False)
+        fig.update_yaxes(title_text="Fraud rate", tickformat=".2%", secondary_y=False)
         fig.update_yaxes(title_text="Count prevented", showgrid=False, secondary_y=True)
         fig.update_layout(barmode="group", hovermode="x unified")
         fig.update_xaxes(title_text="Trailing Days Stress")
