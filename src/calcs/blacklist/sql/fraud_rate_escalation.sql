@@ -8,6 +8,7 @@ with daily as (
         ,   date(processed_on_utc) as processed_on_date
         ,   count(*)               as num_payments
         ,   sum(hard_fraud)        as num_hard_fraud
+        ,   sum(approved)          as num_approved_payments
     from df
     where var_value is not null
     group by 1, 2
@@ -30,6 +31,7 @@ with daily as (
         ,   cal.processed_on_date
         ,   coalesce(d.num_payments, 0)   as num_payments
         ,   coalesce(d.num_hard_fraud, 0) as num_hard_fraud
+        ,   coalesce(d.num_approved_payments, 0) as num_approved_payments
     from calendar as cal
     left join daily as d
         on  cal.var_value = d.var_value
@@ -44,6 +46,7 @@ select  var_value
 
     ,   num_payments
     ,   num_hard_fraud
+    ,   num_approved_payments
 
     -- trailing: the $trailing_days days before this date, up to yesterday (excludes this date)
     ,   sum(num_payments) over var_trail            as var_payments

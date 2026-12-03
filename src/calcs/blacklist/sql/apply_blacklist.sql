@@ -27,10 +27,10 @@ select  f.*
     ,   $fraud_rate_threshold :: double as fraud_rate_threshold
     ,   b.blocked_from
     ,   coalesce(f.processed_on_date >= b.blocked_from, false)   as is_blocked
-    ,   case when is_blocked then 0 else f.num_payments   end   as num_payments_post_block
+    ,   case when is_blocked then 0 else f.num_approved_payments   end   as num_approved_payments_post_block
     ,   case when is_blocked then 0 else f.num_hard_fraud end   as num_hard_fraud_post_block
     ,   num_hard_fraud - num_hard_fraud_post_block as num_hard_fraud_prevented
-    ,   num_payments - num_payments_post_block as num_payments_prevented
+    ,   num_approved_payments - num_approved_payments_post_block as num_approved_payments_prevented
 
 from flagged as f
 left join blocks as b using (var_value)

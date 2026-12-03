@@ -42,8 +42,8 @@ class BlackListTimeSeries(pd.DataFrame):
         ), secondary_y=True)
         fig.add_trace(go.Bar(
             x=self["processed_on_date"],
-            y=self["num_payments_prevented"],
-            name='Num Payments Prevented',
+            y=self["num_approved_payments_prevented"],
+            name='Num Approved Payments Prevented',
             marker=dict(color='orange'),
             opacity=0.5,
         ), secondary_y=True)
