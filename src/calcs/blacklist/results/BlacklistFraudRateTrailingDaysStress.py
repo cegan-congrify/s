@@ -19,16 +19,16 @@ class BlacklistFraudRateTrailingDaysStress(pd.DataFrame):
 
         fig.add_trace(go.Scatter(
             x=self["trailing_days"],
-            y=self["hard_fraud_rate_post_block"],
+            y=self["fraud_rate_post_block"],
             mode='lines+markers',
-            name='Hard Fraud Rate Post Block',
+            name='Fraud Rate Post Block',
             line=dict(color='red', width=2),
             marker=dict(size=6)
         ))
         fig.add_trace(go.Bar(
             x=self["trailing_days"],
-            y=self["num_hard_fraud_prevented"],
-            name='Num Hard Fraud Prevented',
+            y=self["num_fraud_prevented"],
+            name='Num Fraud Prevented',
             marker=dict(color='green'),
             opacity=0.5,
         ), secondary_y=True)
@@ -40,7 +40,7 @@ class BlacklistFraudRateTrailingDaysStress(pd.DataFrame):
             opacity=0.5,
         ), secondary_y=True)
 
-        fig.update_yaxes(title_text="Hard fraud rate", tickformat=".1%", secondary_y=False)
+        fig.update_yaxes(title_text="Fraud rate", tickformat=".1%", secondary_y=False)
         fig.update_yaxes(title_text="Count prevented", showgrid=False, secondary_y=True)
         fig.update_layout(barmode="group", hovermode="x unified")
         fig.update_xaxes(title_text="Trailing Days Stress")

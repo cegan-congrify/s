@@ -19,16 +19,16 @@ class BlacklistFraudRateThresholdStress(pd.DataFrame):
 
         fig.add_trace(go.Scatter(
             x=self["fraud_rate_threshold"],
-            y=self["hard_fraud_rate_post_block"],
+            y=self["fraud_rate_post_block"],
             mode='lines+markers',
-            name='Hard Fraud Rate Post Block',
+            name='Fraud Rate Post Block',
             line=dict(color='red', width=2),
             marker=dict(size=6)
         ))
         fig.add_trace(go.Bar(
             x=self["fraud_rate_threshold"],
-            y=self["num_hard_fraud_prevented"],
-            name='Num Hard Fraud Prevented',
+            y=self["num_fraud_prevented"],
+            name='Num Fraud Prevented',
             marker=dict(color='green'),
             opacity=0.5,
         ), secondary_y=True)
