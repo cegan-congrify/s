@@ -1,71 +1,97 @@
 -- DuckDB query, run against the `df` table registered by BlackListBase._black_list_df.
 -- `df` is already aggregated to one row per var_value per day (see ext_df).
 -- `var_value` is the field being assessed (e.g. var), aliased in each subclass's ext_df.
--- Parameters: $trailing_days (int)
+-- Parameters: $trailing_days (int[])
+--
+-- Instead of a row for every calendar day, each var_value gets rows only on the days its
+-- result can change. Between those days the trailing rate and has_full_window are constant,
+-- so blocks start on exactly the same days as with a full daily backfill:
+--   * payment days                 (they carry the payments and frauds)
+--   * payment day + 1              (that day's payments enter the trailing window)
+--   * payment day + trailing_days + 1  (they leave it)
+--   * first payment + trailing_days    (has_full_window turns true)
 
-with calendar as (
+with lookbacks as (
 
-    -- one row per var_value for every day from its first payment to the last date in the data
+    select unnest($trailing_days::int[]) as trailing_days
+
+) , days as (
+
     select  var_value
-        ,   unnest(generate_series(
-                min(processed_on_date)
-            ,   (select max(processed_on_date) from df)
-            ,   interval 1 day
-            )) as processed_on_date
+        ,   processed_on_date::date as processed_on_date
+        ,   num_payments
+        ,   num_fraud
     from df
-    group by 1
+    where var_value is not null
+
+) , events as (
+
+    select  d.var_value, d.processed_on_date, l.trailing_days, d.num_payments, d.num_fraud
+    from days as d cross join lookbacks as l
+
+    union all
+
+    select  d.var_value, d.processed_on_date + 1, l.trailing_days, 0, 0
+    from days as d cross join lookbacks as l
+
+    union all
+
+    select  d.var_value, d.processed_on_date + (l.trailing_days + 1), l.trailing_days, 0, 0
+    from days as d cross join lookbacks as l
+
+    union all
+
+    select  d.var_value, min(d.processed_on_date) + l.trailing_days, l.trailing_days, 0, 0
+    from days as d cross join lookbacks as l
+    group by d.var_value, l.trailing_days
 
 ) , filled as (
 
-    select  cal.var_value
-        ,   cal.processed_on_date
-        ,   coalesce(d.num_payments, 0)   as num_payments
-        ,   coalesce(d.num_fraud, 0) as num_fraud
-    from calendar as cal
-    left join df as d
-        on  cal.var_value = d.var_value
-        and cal.processed_on_date = d.processed_on_date
-
-) , lookbacks as (
-
-    select unnest($trailing_days::int[]) as trailing_days
+    -- one row per var_value, day and lookback, up to the last date in the data
+    select  var_value
+        ,   processed_on_date
+        ,   trailing_days
+        ,   sum(num_payments) as num_payments
+        ,   sum(num_fraud)    as num_fraud
+    from events
+    where processed_on_date <= (select max(processed_on_date) from days)
+    group by 1, 2, 3
 
 )
 
 select  var_value
     ,   processed_on_date
 
-    ,   l.trailing_days
+    ,   trailing_days
 
     ,   num_payments
     ,   num_fraud
 
-    -- trailing: the $trailing_days days before this date, up to yesterday (excludes this date)
+    -- trailing: the trailing_days days before this date, up to yesterday (excludes this date)
     ,   sum(num_payments) over var_trail            as var_payments
     ,   sum(num_payments) over all_trail            as all_payments
-    ,   sum(num_fraud) over var_trail          as var_fraud
-    ,   sum(num_fraud) over all_trail          as all_fraud
+    ,   sum(num_fraud) over var_trail               as var_fraud
+    ,   sum(num_fraud) over all_trail               as all_fraud
     ,   case when var_payments = 0 then 0 else var_fraud / var_payments end as var_fraud_rate
     ,   case when all_payments = 0 then 0 else all_fraud / all_payments end as all_fraud_rate
 
-    -- true once this var_value has $trailing_days days of history. Before that its trailing
+    -- true once this var_value has trailing_days days of history. Before that its trailing
     -- rate comes from a partial window, so apply_blacklist.sql won't let it trigger a block.
     -- The rows are still kept so their payments and frauds count in the totals.
-    ,   processed_on_date >= min(processed_on_date) over (partition by var_value)
-                             + to_days(l.trailing_days::int)  as has_full_window
+    ,   processed_on_date >= min(processed_on_date) over (partition by var_value, trailing_days)
+                             + to_days(trailing_days::int)  as has_full_window
 
 from filled
-cross join lookbacks as l
 window
     var_trail as (
-        partition by var_value, l.trailing_days
+        partition by var_value, trailing_days
         order by processed_on_date
-        range between to_days(l.trailing_days::int) preceding and interval 1 day preceding
+        range between to_days(trailing_days::int) preceding and interval 1 day preceding
     ),
     all_trail as (
-        partition by l.trailing_days
+        partition by trailing_days
         order by processed_on_date
-        range between to_days(l.trailing_days::int) preceding and interval 1 day preceding
+        range between to_days(trailing_days::int) preceding and interval 1 day preceding
     )
 
 order by processed_on_date, var_value
