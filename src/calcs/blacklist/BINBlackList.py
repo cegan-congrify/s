@@ -1,4 +1,6 @@
-from pyarrow.lib import Table
+import duckdb
+
+from duckdb import DuckDBPyRelation
 
 from calcs.blacklist.base import BlackListBase
 
@@ -12,7 +14,7 @@ class BINBlackList(BlackListBase):
     def var_name(self) -> str:
          return "bin"
 
-    def ext_df(self) -> Table:
+    def ext_df(self) -> DuckDBPyRelation:
         query = f"""-- sql
         with latest as (
 
@@ -47,4 +49,7 @@ class BINBlackList(BlackListBase):
         group by 1, 2
         """
 
-        return self.ch_client.query_arrow(query)
+        tbl = self.ch_client.query_arrow(query)
+
+        rel = duckdb.from_arrow(tbl)         # or make a relation explicitly
+        return rel

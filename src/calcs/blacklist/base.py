@@ -1,37 +1,37 @@
 import duckdb
-import pandas as pd
+import logging
 
 from abc import ABC, abstractmethod
-from pyarrow.lib import Table
 from pathlib import Path
 from duckdb import DuckDBPyRelation
 from typing import Iterable
 
 from utils.clickhouse import get_clickhouse_client
-
-# Results classes
-from calcs.blacklist.results.BlacklistFraudRateTrailingDaysStress import BlacklistFraudRateTrailingDaysStress
-from calcs.blacklist.results.BlacklistFraudRateThresholdStress import BlacklistFraudRateThresholdStress
-from calcs.blacklist.results.BlackListTimeSeries import BlackListTimeSeries
+from calcs.blacklist.model import BlackListModel
 
 
 
-class BlackListValueError(ValueError):
-    pass
+logger = logging.getLogger(__name__)
+
 
 
 
 class BlackListBase(ABC):
 
+    DAY_STRESS = [3, 5, 7, 10, 14, 21, 28, 30, 45, 60, 90]
+
     def __init__(self, merchant_id: str):
         self.merchant_id = merchant_id
-
         self.ch_client = get_clickhouse_client()
-        self._df = None
-        self.start_date = None
 
+        #cached variables
+        self._df = None
+
+    #========================================
+    # Abstract Methods
+    #========================================
     @abstractmethod
-    def ext_df(self) -> Table:
+    def ext_df(self) -> DuckDBPyRelation:
         """
         Extracts a data frame from the CLickhouse database.
         """
@@ -45,116 +45,121 @@ class BlackListBase(ABC):
         """
         pass
 
-    REQUIRED_COLUMNS = ("var_value", "processed_on_date", "num_payments", "num_fraud")
-
-    @staticmethod
-    def validate_df(df: Table) -> None:
-
-        missing = [c for c in BlackListBase.REQUIRED_COLUMNS if c not in df.column_names]
-        if missing:
-            raise BlackListValueError(f"df from Clickhouse extraction is missing columns: {missing}")
-
+    #========================================
+    # Properties
+    #========================================
     @property
-    def df(self) -> Table:
-
+    def df(self) -> DuckDBPyRelation:
+        
         if self._df is None:
             self._df = self.ext_df()
-            BlackListBase.validate_df(self._df)
 
         return self._df
 
-    def _black_list_df(self, trailing_days: int) -> DuckDBPyRelation:
+    #========================================
+    # Static Methods
+    #========================================
+    @staticmethod
+    def filter_sample(df: DuckDBPyRelation, dim: str) -> DuckDBPyRelation:
+        return df.filter(f"dimension = '{dim}'").project("* exclude (dimension)")
+
+    @staticmethod
+    def score_df(table_df: DuckDBPyRelation) -> DuckDBPyRelation:
+        sql = Path("src/calcs/blacklist/sql/train.sql").read_text()
+        return duckdb.sql(sql)
+
+    @staticmethod
+    def curve_area_all_days(train: DuckDBPyRelation) -> dict[int: float]:
+        """Area under the fraud-prevented (y) vs approvals-lost (x) curve, one per group_by group,
+        by the trapezoid rule starting from (0, 0). Groups with an undefined rate (0/0) give NULL."""
+        sql = Path("src/calcs/blacklist/sql/curve_area_all_days.sql").read_text()
+        return duckdb.sql(sql).to_df().set_index("trailing_days")["auc"].to_dict()
+
+    @staticmethod
+    def filter_and_validate(df: DuckDBPyRelation, days: int) -> float:
+        """Scores one sample (Validation / Out-of-Time) for a single lookback."""
+        scored = BlackListBase.score_df(df.filter(f"trailing_days = {days}"))
+        return BlackListBase.curve_area_all_days(scored)[days]
+
+    #========================================
+    # Hidden Methods
+    #========================================
+    def _black_list_df(self, trailing_days: Iterable[int]) -> DuckDBPyRelation:
         """
         """
         df = self.df
-        sql = Path("src/calcs/blacklist/sql/fraud_rate_escalation.sql").read_text()
-        
+        sql = Path("src/calcs/blacklist/sql/lookback_calcs.sql").read_text()      
         out = duckdb.sql(sql, params={"trailing_days": trailing_days})
-
-        if self.start_date is not None:
-            out = out.filter(f"processed_on_date >= '{self.start_date}'")
-
         return out
-    
-    def set_start_date(self, start_date: str) -> None:
-        """
-        Sets the start date for the data frame.
-        """
-        self.start_date = start_date
 
-    @staticmethod
-    def _apply_black_list(black_list_df, fraud_rate_thresholds: float | list[float], n_payments_lower_bound: int = 0) -> DuckDBPyRelation:
-        """
-        Applies one or more fraud rate thresholds in a single query.
-        """
-        if isinstance(fraud_rate_thresholds, (int, float)):
-            fraud_rate_thresholds = [fraud_rate_thresholds]
-        fraud_rate_thresholds = [float(t) for t in fraud_rate_thresholds]
+    def _create_output_class(self, data: DuckDBPyRelation, lookback_days: int):
+        base_data = data.filter(f"trailing_days = {lookback_days} and has_full_window").select(f"""
+            var_value,
+            processed_on_date,
+            trailing_days,
+            var_payments   as num_payments,
+            var_fraud      as num_fraud,
+            var_fraud_rate as fraud_rate
+        """)
+        return BlackListModel(
+            base_data=duckdb.from_arrow(base_data),
+            lookback_days=lookback_days,
+            var_name=self.var_name
+        )
+        
+    #========================================
+    # Sampling Methods
+    #========================================
+    def get_sample_dim(self, n_folds: int = 5):
+        df = self.df
 
-        if any(t < 0 or t > 1 for t in fraud_rate_thresholds):
-            raise BlackListValueError("fraud_rate_threshold must be between 0 and 1")
-
-        sql = Path("src/calcs/blacklist/sql/apply_blacklist.sql").read_text()
+        sql = Path("src/calcs/blacklist/sql/sample_df.sql").read_text()
         return duckdb.sql(sql, params={
-            "fraud_rate_thresholds": fraud_rate_thresholds,
-            "n_payments_lower_bound": n_payments_lower_bound
+            "n_folds": n_folds,
         })
 
-    @staticmethod
-    def _apply_black_list_to_df(black_list_df, fraud_rate_thresholds: float | list[float], n_payments_lower_bound: int = 0) -> pd.DataFrame:
-        """
-        """
-        return BlackListBase._apply_black_list(black_list_df, fraud_rate_thresholds, n_payments_lower_bound).df()
+    def sample(self, table_df: DuckDBPyRelation, n_folds: int = 5) -> tuple[DuckDBPyRelation, DuckDBPyRelation, DuckDBPyRelation]:
+        """Adds the Train / Validation / Out-of-Time label to each BIN-day."""
+        sample_dim = self.get_sample_dim(n_folds)
 
-    @staticmethod
-    def _agg_blacklist(df: pd.DataFrame, groupby_col: str) -> pd.DataFrame:
-        sum_cols = [
-            "num_payments", "num_fraud",
-            "num_payments_post_block", "num_fraud_post_block",
-            "num_fraud_prevented", "num_approved_payments_prevented",
-        ]
-        df = df.groupby(groupby_col, as_index=False)[sum_cols].sum()
+        # run the whole pipeline once and keep the result in memory
+        duckdb.sql("""
+            create or replace temp table full_sample as
+            select t.*, s.dimension
+            from table_df as t
+            inner join sample_dim as s using (var_value, processed_on_date)
+        """)
+        full_df = duckdb.table("full_sample")
 
-        #calculating the fraud rates
-        df["fraud_rate"] = df["num_fraud"] / df["num_payments"]
-        df["fraud_rate_post_block"] = df["num_fraud_post_block"] / df["num_payments_post_block"]
+        train = BlackListBase.filter_sample(full_df, "Train")
+        test  = BlackListBase.filter_sample(full_df, "Validation")
+        oot   = BlackListBase.filter_sample(full_df, "Out-of-Time")
 
-        out = df[[groupby_col, "fraud_rate", "fraud_rate_post_block", "num_fraud_prevented", "num_approved_payments_prevented"]]
-        return out
+        return train, test, oot
 
-    def blacklist_time_series(self, trailing_days: int, fraud_rate_threshold: float, n_payments_lower_bound: int = 0) -> pd.DataFrame:
-        """
-        """
-        black_list_df = self._black_list_df([trailing_days])
-        table_df = BlackListBase._apply_black_list_to_df(black_list_df, fraud_rate_threshold, n_payments_lower_bound)
-        out_df = BlackListBase._agg_blacklist(table_df, "processed_on_date")
-        return BlackListTimeSeries(out_df)
+    #========================================
+    # Training Methods
+    #========================================
+    def train(self):
 
-    def fraud_rate_threshold_stress(self, trailing_days: int, fraud_rate_thresholds: list[float] = None, n_payments_lower_bound: int = 0) -> pd.DataFrame:
-        """
-        """
-        if fraud_rate_thresholds is None:
-            fraud_rate_thresholds = [0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9]
+        logger.info("Training lookback over trailing_days=%s", self.DAY_STRESS)
 
-        black_list_df = self._black_list_df([trailing_days])
-        table_df = BlackListBase._apply_black_list_to_df(black_list_df, fraud_rate_thresholds, n_payments_lower_bound)
-        agg_df = BlackListBase._agg_blacklist(table_df, "fraud_rate_threshold")
+        abt = self._black_list_df(self.DAY_STRESS)
+        train, test, oot = self.sample(abt, 5)
 
-        return BlacklistFraudRateThresholdStress(agg_df)
+        train_days = BlackListBase.score_df(train)
 
-    def trailing_days_stress(self, trailing_days_max: int, fraud_rate_threshold: float, n_payments_lower_bound: int = 0) -> pd.DataFrame:
-        """
-        """
-        black_list_df = self._black_list_df(list(range(1, trailing_days_max + 1)))
-        table_df = BlackListBase._apply_black_list_to_df(black_list_df, fraud_rate_threshold, n_payments_lower_bound)
+        scores = BlackListBase.curve_area_all_days(train_days)
+        for days, auc in scores.items():
+            logger.info("trailing_days=%3d  auc=%.4f", days, auc)
 
-        agg_df = BlackListBase._agg_blacklist(table_df, "trailing_days")
+        lb_days = max(scores, key=scores.get)
+        logger.info("Best trailing_days=%d (auc=%.4f)", lb_days, scores[lb_days])
 
-        return BlacklistFraudRateTrailingDaysStress(agg_df)
+        test_score = BlackListBase.filter_and_validate(test, lb_days)
+        oot_score  = BlackListBase.filter_and_validate(oot, lb_days)
 
-    #==================================
-    # Optimization Classes
-    #==================================
-    def optimization_class(self) -> "OptimizeBlackList":
-        from calcs.blacklist.optimize import OptimizeBlackList
-        return OptimizeBlackList(self)
+        logger.info("trailing_days=%d  train auc=%.4f  validation auc=%.4f  oot auc=%.4f",
+                    lb_days, scores[lb_days], test_score, oot_score)
+
+        return self._create_output_class(oot, lb_days)

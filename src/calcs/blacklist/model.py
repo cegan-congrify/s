@@ -1,0 +1,201 @@
+import duckdb
+import pandas as pd
+import numpy as np
+
+from pyarrow.lib import Table
+from pathlib import Path
+from duckdb import DuckDBPyRelation
+from typing import Iterable
+
+
+# Results classes
+from calcs.blacklist.results.BlacklistFraudScoreThresholdStress import BlacklistFraudScoreThresholdStress
+from calcs.blacklist.results.BlacklistFraudRateThresholdStress import BlacklistFraudRateThresholdStress
+from calcs.blacklist.results.BlackListTimeSeries import BlackListTimeSeries
+
+
+
+class BlackListValueError(ValueError):
+    pass
+
+
+class ScoringMacro:
+
+    def __init__(self, neutral_probability: float):
+        self.neutral_probability = neutral_probability
+        self._neutral_log_odds = np.log(self.neutral_probability / (1-self.neutral_probability))
+        self._register_duckdb()
+
+    @classmethod
+    def from_oot_data(cls, table: Table) -> "ScoringMacro":
+        avg = table.to_df()["fraud_rate"].mean()
+        return cls(avg)
+
+    def rate_to_score_pd(self, rate: float | pd.Series) -> pd.Series:
+        z = self._neutral_log_odds - np.log(rate / (1-rate))
+        return 100 / (1 + np.exp(-z))
+
+    def _register_duckdb(self, name: str = "rate_to_score", con=duckdb) -> None:
+        """Registers `name(rate)` as a DuckDB macro, giving the same score as rate_to_score_pd.
+
+        Rearranged to avoid the logs (DuckDB's ln(0) errors on BINs with no fraud):
+            100 / (1 + exp(-z)) = 100 * (1 - r) * p / ((1 - r) * p + r * (1 - p))
+        so rate 0 -> 100, rate 1 -> 0, rate = neutral_probability -> 50.
+        """
+        p = float(self.neutral_probability)
+        con.sql(f"""
+            create or replace macro {name}(rate) as
+                100 * (1 - rate) * {p!r} / ((1 - rate) * {p!r} + rate * {1 - p!r})
+        """)
+
+    def rate_to_score_duck(self, table: DuckDBPyRelation, rate_name: str, out_name: str) -> DuckDBPyRelation:
+        return table.project(f"*, rate_to_score({rate_name}) as {out_name}")
+
+
+
+class BlackListModel:
+
+    def __init__(self, base_data: Table, lookback_days: int, var_name: str):
+        self.__base_data = base_data
+        self._lookback_days = lookback_days
+        self._var_name = var_name
+
+        self._base_data = None
+        self._scoring = None
+
+    #========================================
+    # Static Properties
+    #========================================
+    @property
+    def lookback_days(self) -> int:
+        return self._lookback_days
+
+    @property
+    def var_name(self) -> str:
+        return self._var_name
+
+    #========================================
+    # Lazy variables
+    #========================================
+    @property
+    def scoring(self) -> ScoringMacro:
+
+        if self._scoring is None:
+            self._scoring = ScoringMacro.from_oot_data(self.__base_data)
+
+        return self._scoring
+
+    @property
+    def base_data(self) -> Table:
+
+        if self._base_data is None:
+            base_data = self.__base_data
+            self._base_data = self.scoring.rate_to_score_duck(base_data, "fraud_rate", "fraud_score")
+
+        return self._base_data
+
+    #========================================
+    # Static Methods
+    #========================================
+    @staticmethod
+    def _apply_bl_fraud_rate(black_list_df, fraud_rate_thresholds: float | list[float]) -> DuckDBPyRelation:
+        """
+        Applies one or more fraud rate thresholds in a single query.
+        """
+        if isinstance(fraud_rate_thresholds, (int, float)):
+            fraud_rate_thresholds = [fraud_rate_thresholds]
+            
+        fraud_rate_thresholds = [float(t) for t in fraud_rate_thresholds]
+
+        if any(t < 0 or t > 1 for t in fraud_rate_thresholds):
+            raise BlackListValueError("fraud_rate_threshold must be between 0 and 1")
+
+        sql = Path("src/calcs/blacklist/sql/apply_blacklist_fraud_rate.sql").read_text()
+        return duckdb.sql(sql, params={
+            "fraud_rate_thresholds": fraud_rate_thresholds,
+        })
+
+    @staticmethod
+    def _apply_bl_fraud_score(black_list_df, fraud_score_thresholds: float | list[float]) -> DuckDBPyRelation:
+        """
+        Applies one or more fraud rate thresholds in a single query.
+        """
+        if isinstance(fraud_score_thresholds, (int, float)):
+            fraud_score_thresholds = [fraud_score_thresholds]
+            
+        fraud_score_thresholds = [float(t) for t in fraud_score_thresholds]
+
+        if any(t < 0 or t > 100 for t in fraud_score_thresholds):
+            raise BlackListValueError("fraud_score_threshold must be between 0 and 1")
+
+        sql = Path("src/calcs/blacklist/sql/apply_blacklist_fraud_score.sql").read_text()
+        return duckdb.sql(sql, params={
+            "fraud_score_thresholds": fraud_score_thresholds,
+        })
+
+    @staticmethod
+    def _agg_blacklist(table_df: DuckDBPyRelation, groupby_col: str | Iterable[str]) -> DuckDBPyRelation:
+        cols = [groupby_col] if isinstance(groupby_col, str) else list(groupby_col)
+        sql = Path("src/calcs/blacklist/sql/agg_blacklist.sql").read_text()
+        return duckdb.sql(sql.format(groupby_cols=", ".join(cols)))
+
+    @staticmethod
+    def _agg_blacklist_df(table_df: DuckDBPyRelation, groupby_col: str | Iterable[str]) -> DuckDBPyRelation:
+        return BlackListModel._agg_blacklist(table_df, groupby_col).df()
+
+    #========================================
+    # Analytical Methods
+    #========================================
+    def blacklist_time_series_fraud_rate(self, fraud_rate_threshold: float) -> pd.DataFrame:
+        """
+        """
+        table_df = BlackListModel._apply_bl_fraud_rate(self.base_data, fraud_rate_threshold)
+        out_df = BlackListModel._agg_blacklist_df(table_df, "processed_on_date")
+        return BlackListTimeSeries(out_df)
+
+    def blacklist_time_series_fraud_score(self, fraud_score_threshold: float) -> pd.DataFrame:
+        """
+        """
+        table_df = BlackListModel._apply_bl_fraud_score(self.base_data, fraud_score_threshold)
+        out_df = BlackListModel._agg_blacklist_df(table_df, "processed_on_date")
+        return BlackListTimeSeries(out_df)
+
+    def fraud_rate_threshold_stress(self, fraud_rate_thresholds: list[float] = None) -> pd.DataFrame:
+        """
+        """
+        if fraud_rate_thresholds is None:
+            fraud_rate_thresholds = np.round(np.arange(0, 1.05, 0.05), 2).tolist()
+
+        table_df = BlackListModel._apply_bl_fraud_rate(self.base_data, fraud_rate_thresholds)
+        agg_df = BlackListModel._agg_blacklist_df(table_df, "fraud_rate_threshold")
+
+        return BlacklistFraudRateThresholdStress(agg_df)
+
+    def fraud_score_threshold_stress(self, fraud_score_threshold: list[float] = None) -> pd.DataFrame:
+        """
+        """
+        if fraud_score_threshold is None:
+            fraud_score_threshold = list(range(0, 105, 5))
+
+        table_df = BlackListModel._apply_bl_fraud_score(self.base_data, fraud_score_threshold)
+        agg_df = BlackListModel._agg_blacklist_df(table_df, "fraud_score_threshold")
+
+        return BlacklistFraudScoreThresholdStress(agg_df)
+
+    #========================================
+    # Live Analytical Methods
+    #========================================
+    def get_stored_risk_scores(self, date: str) -> pd.DataFrame:
+        # date = pd.to_datetime(date).date
+        df = self.base_data.to_df()
+        df = df.drop(columns=["trailing_days"])
+        df = df[df["processed_on_date"] == date]
+        df = df.rename(columns={
+            "var_value":self.var_name,
+            "processed_on_date": "Transaction Date",
+            "num_payments": f"Number of Payments last {self.lookback_days} days",
+            "num_fraud": f"Number of Fraudulent Transactions last {self.lookback_days} days",
+            "fraud_rate": f"Fraud Rate last {self.lookback_days} days",
+            "fraud_score": "Fraud Score",
+        })
+        return df.sort_values(by=["Fraud Score"])

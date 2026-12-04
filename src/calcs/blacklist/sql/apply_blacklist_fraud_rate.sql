@@ -11,9 +11,7 @@ with thresholds as (
     select  bl.*
         ,   t.fraud_rate_threshold
         ,   coalesce(
-                var_fraud_rate >= t.fraud_rate_threshold
-                and var_payments >= $n_payments_lower_bound
-                and has_full_window
+                fraud_rate >= t.fraud_rate_threshold
             ,   false
             ) as breached
     from black_list_df as bl

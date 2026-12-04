@@ -9,9 +9,9 @@ select  {groupby_cols}
     ,   sum(num_fraud_prevented)                                    as num_fraud_prevented
     ,   sum(num_approved_payments_prevented)                        as num_approved_payments_prevented
     
-    -- 
+    --
     ,   sum(num_fraud_prevented) / sum(num_fraud)                   as fraud_prevention_rate -- (recall)
-    ,   sum(num_approved_payments_prevented) 
+    ,   sum(num_approved_payments_prevented)
             / sum(num_payments - num_fraud)                         as approval_loss_rate
 
 from table_df
