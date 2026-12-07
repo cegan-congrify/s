@@ -28,7 +28,7 @@ class ScoringMacro:
 
     @classmethod
     def from_oot_data(cls, table: Table) -> "ScoringMacro":
-        avg = table.to_df()["fraud_rate"].mean()
+        avg = table.to_df()["var_trailing_fraud_rate"].mean()
         return cls(avg)
 
     def rate_to_score_pd(self, rate: float | pd.Series) -> pd.Series:
@@ -90,7 +90,7 @@ class BlackListModel:
 
         if self._base_data is None:
             base_data = self.__base_data
-            self._base_data = self.scoring.rate_to_score_duck(base_data, "fraud_rate", "fraud_score")
+            self._base_data = self.scoring.rate_to_score_duck(base_data, "var_trailing_fraud_rate", "fraud_score")
 
         return self._base_data
 
@@ -190,12 +190,14 @@ class BlackListModel:
         df = self.base_data.to_df()
         df = df.drop(columns=["trailing_days"])
         df = df[df["processed_on_date"] == date]
+        df = df[["var_value", "processed_on_date", "var_trailing_payments", "var_trailing_fraud", "var_trailing_fraud_rate", "fraud_score"]]
+        df["fraud_score"] = np.round(df["fraud_score"])
         df = df.rename(columns={
             "var_value":self.var_name,
             "processed_on_date": "Transaction Date",
-            "num_payments": f"Number of Payments last {self.lookback_days} days",
-            "num_fraud": f"Number of Fraudulent Transactions last {self.lookback_days} days",
-            "fraud_rate": f"Fraud Rate last {self.lookback_days} days",
+            "var_trailing_payments": f"Number of Payments last {self.lookback_days} days",
+            "var_trailing_fraud": f"Number of Fraudulent Transactions last {self.lookback_days} days",
+            "var_trailing_fraud_rate": f"Fraud Rate last {self.lookback_days} days",
             "fraud_score": "Fraud Score",
         })
         return df.sort_values(by=["Fraud Score"])

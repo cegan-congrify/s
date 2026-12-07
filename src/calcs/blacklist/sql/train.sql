@@ -27,7 +27,7 @@ with fwd as (
     window
         p as (partition by trailing_days, processed_on_date),
         r as (partition by trailing_days, processed_on_date
-            order by var_fraud_rate desc range unbounded preceding)
+            order by var_trailing_fraud_rate desc range unbounded preceding)
 
 ) 
 select * from preamble 

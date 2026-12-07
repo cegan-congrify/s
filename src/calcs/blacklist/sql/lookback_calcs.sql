@@ -68,12 +68,12 @@ select  var_value
     ,   num_fraud
 
     -- trailing: the trailing_days days before this date, up to yesterday (excludes this date)
-    ,   sum(num_payments) over var_trail            as var_payments
-    ,   sum(num_payments) over all_trail            as all_payments
-    ,   sum(num_fraud) over var_trail               as var_fraud
-    ,   sum(num_fraud) over all_trail               as all_fraud
-    ,   case when var_payments = 0 then 0 else var_fraud / var_payments end as var_fraud_rate
-    ,   case when all_payments = 0 then 0 else all_fraud / all_payments end as all_fraud_rate
+    ,   sum(num_payments) over var_trail            as var_trailing_payments
+    ,   sum(num_payments) over all_trail            as all_trailing_payments
+    ,   sum(num_fraud) over var_trail               as var_trailing_fraud
+    ,   sum(num_fraud) over all_trail               as all_trailing_fraud
+    ,   case when var_trailing_payments = 0 then 0 else var_trailing_fraud / var_trailing_payments end as var_trailing_fraud_rate
+    ,   case when all_trailing_payments = 0 then 0 else all_trailing_fraud / all_trailing_payments end as all_trailing_fraud_rate
 
     -- true once this var_value has trailing_days days of history. Before that its trailing
     -- rate comes from a partial window, so apply_blacklist.sql won't let it trigger a block.

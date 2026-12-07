@@ -93,14 +93,7 @@ class BlackListBase(ABC):
         return out
 
     def _create_output_class(self, data: DuckDBPyRelation, lookback_days: int):
-        base_data = data.filter(f"trailing_days = {lookback_days} and has_full_window").select(f"""
-            var_value,
-            processed_on_date,
-            trailing_days,
-            var_payments   as num_payments,
-            var_fraud      as num_fraud,
-            var_fraud_rate as fraud_rate
-        """)
+        base_data = data.filter(f"trailing_days = {lookback_days} and has_full_window").drop("has_full_window")
         return BlackListModel(
             base_data=duckdb.from_arrow(base_data),
             lookback_days=lookback_days,

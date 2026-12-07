@@ -11,7 +11,7 @@ with thresholds as (
     select  bl.*
         ,   t.fraud_rate_threshold
         ,   coalesce(
-                fraud_rate >= t.fraud_rate_threshold
+                var_trailing_fraud_rate >= t.fraud_rate_threshold
             ,   false
             ) as breached
     from black_list_df as bl
