@@ -1,6 +1,8 @@
 import copy
 import duckdb
 import logging
+import pandas as pd
+import numpy as np
 
 from abc import ABC, abstractmethod
 from pathlib import Path
@@ -8,7 +10,6 @@ from duckdb import ColumnExpression, ConstantExpression, DuckDBPyRelation
 from typing import Iterable
 
 from utils.clickhouse import get_clickhouse_client
-from calcs.blacklist.model import BlackListModel, BlackListModelAll, ScoringMacro
 
 
 logger = logging.getLogger(__name__)
@@ -16,6 +17,42 @@ logger = logging.getLogger(__name__)
 
 class BlackListBaseError(ValueError):
     pass
+
+
+class ScoringMacro:
+
+    def __init__(self, neutral_probability: float):
+        self.neutral_probability = neutral_probability
+        self._neutral_log_odds = np.log(self.neutral_probability / (1-self.neutral_probability))
+        # one macro per instance: models for different fraud types have different neutral rates
+        self.macro_name = f"rate_to_score_{id(self)}"
+        self._register_duckdb(self.macro_name)
+
+    @classmethod
+    def from_oot_data(cls, table: DuckDBPyRelation) -> "ScoringMacro":
+        avg = table.to_df()["var_trailing_fraud_rate"].mean()
+        return cls(avg)
+
+    def rate_to_score_pd(self, rate: float | pd.Series) -> pd.Series:
+        z = self._neutral_log_odds - np.log(rate / (1-rate))
+        return 100 / (1 + np.exp(-z))
+
+    def _register_duckdb(self, name: str = "rate_to_score", con=duckdb) -> None:
+        """Registers `name(rate)` as a DuckDB macro, giving the same score as rate_to_score_pd.
+
+        Rearranged to avoid the logs (DuckDB's ln(0) errors on BINs with no fraud):
+            100 / (1 + exp(-z)) = 100 * (1 - r) * p / ((1 - r) * p + r * (1 - p))
+        so rate 0 -> 100, rate 1 -> 0, rate = neutral_probability -> 50.
+        """
+        p = float(self.neutral_probability)
+        con.sql(f"""
+            create or replace macro {name}(rate) as
+                100 * (1 - rate) * {p!r} / ((1 - rate) * {p!r} + rate * {1 - p!r})
+        """)
+
+    def rate_to_score_duck(self, table: DuckDBPyRelation, rate_name: str, out_name: str) -> DuckDBPyRelation:
+        return table.project(f"*, {self.macro_name}({rate_name}) as {out_name}")
+
 
 
 class BlackListDataExtractionBase(ABC):
@@ -126,6 +163,7 @@ class BlackListDataExtractionBase(ABC):
         return filtered
 
 
+
 class BlackListBase(ABC):
     """Trains a BlackListModel per fraud_type on the data from a BlackListDataExtractionBase."""
 
@@ -174,7 +212,9 @@ class BlackListBase(ABC):
     #========================================
     # Training Methods
     #========================================
-    def train_type(self, fraud_type: str) -> BlackListModel | None:
+    def train_type(self, fraud_type: str) -> "BlackListModel" | None:
+        from calcs.blacklist.model import BlackListModel, ModelSpec
+
         """Picks the best lookback for one fraud_type. Returns None if no lookback has a valid AUC."""
         data = self.data.filter_fraud_type(fraud_type)
 
@@ -198,13 +238,19 @@ class BlackListBase(ABC):
         logger.info("[%s] best trailing_days=%d  train auc=%.4f  validation auc=%s  oot auc=%s",
                     fraud_type, lb_days, scores[lb_days], fmt(test_score), fmt(oot_score))
 
-        return BlackListModel(
-            data=data,
+        data_class = ModelSpec(
+            extractor_cls=type(self.data),
+            merchant_id=data.merchant_id,
             lookback_days=lb_days,
             scoring=ScoringMacro.from_oot_data(oot),
+            fraud_type=fraud_type
         )
 
+        return BlackListModel(data_class)
+
     def train(self) -> BlackListModelAll:
+        from calcs.blacklist.model import BlackListModelAll
+
         """Trains every fraud_type separately. Fraud types with no valid AUC are left out."""
         logger.info("Training lookback over trailing_days=%s", self.DAY_STRESS)
 

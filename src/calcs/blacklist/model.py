@@ -1,152 +1,74 @@
 import duckdb
-import importlib
-import json
 import pandas as pd
 import numpy as np
 
 from pathlib import Path
-from duckdb import DuckDBPyRelation
-from typing import Iterable, TYPE_CHECKING
-from pyarrow import Table
+from duckdb import DuckDBPyRelation, ColumnExpression, ConstantExpression
+from typing import Iterable
 from dataclasses import dataclass
-
-if TYPE_CHECKING:  # base.py imports this module, so only import it for type hints
-    from calcs.blacklist.base import BlackListDataExtractionBase
-
+from datetime import timedelta
 
 # Results classes
 from calcs.blacklist.results.BlacklistFraudScoreThresholdStress import BlacklistFraudScoreThresholdStress
 from calcs.blacklist.results.BlacklistFraudRateThresholdStress import BlacklistFraudRateThresholdStress
 from calcs.blacklist.results.BlackListTimeSeries import BlackListTimeSeries
-
+from calcs.blacklist.base import BlackListDataExtractionBase, ScoringMacro
 
 
 class BlackListValueError(ValueError):
     pass
 
 
-class ScoringMacro:
 
-    def __init__(self, neutral_probability: float):
-        self.neutral_probability = neutral_probability
-        self._neutral_log_odds = np.log(self.neutral_probability / (1-self.neutral_probability))
-        # one macro per instance: models for different fraud types have different neutral rates
-        self.macro_name = f"rate_to_score_{id(self)}"
-        self._register_duckdb(self.macro_name)
+@dataclass(frozen=True)
+class ModelSpec:
+    extractor_cls: type[BlackListDataExtractionBase]   # the class itself, not an instance
+    merchant_id: str
+    lookback_days: int
+    scoring: ScoringMacro
+    fraud_type: str
 
-    @classmethod
-    def from_oot_data(cls, table: Table) -> "ScoringMacro":
-        avg = table.to_df()["var_trailing_fraud_rate"].mean()
-        return cls(avg)
+    def build(self) -> BlackListDataExtractionBase:
+        return self.extractor_cls(self.merchant_id)
 
-    def rate_to_score_pd(self, rate: float | pd.Series) -> pd.Series:
-        z = self._neutral_log_odds - np.log(rate / (1-rate))
-        return 100 / (1 + np.exp(-z))
-
-    def _register_duckdb(self, name: str = "rate_to_score", con=duckdb) -> None:
-        """Registers `name(rate)` as a DuckDB macro, giving the same score as rate_to_score_pd.
-
-        Rearranged to avoid the logs (DuckDB's ln(0) errors on BINs with no fraud):
-            100 / (1 + exp(-z)) = 100 * (1 - r) * p / ((1 - r) * p + r * (1 - p))
-        so rate 0 -> 100, rate 1 -> 0, rate = neutral_probability -> 50.
-        """
-        p = float(self.neutral_probability)
-        con.sql(f"""
-            create or replace macro {name}(rate) as
-                100 * (1 - rate) * {p!r} / ((1 - rate) * {p!r} + rate * {1 - p!r})
-        """)
-
-    def rate_to_score_duck(self, table: DuckDBPyRelation, rate_name: str, out_name: str) -> DuckDBPyRelation:
-        return table.project(f"*, {self.macro_name}({rate_name}) as {out_name}")
-
+    def build_filtered(self) -> BlackListDataExtractionBase:
+        return self.extractor_cls(self.merchant_id).filter_fraud_type(self.fraud_type)
 
 
 
 class BlackListModel:
     """A trained blacklist for one fraud_type: the data it runs on, its lookback and its scoring."""
 
-    def __init__(self, data: "BlackListDataExtractionBase", lookback_days: int, scoring: ScoringMacro):
-        self._data = data
-        self._lookback_days = lookback_days
-        self._scoring = scoring
+    def __init__(self, specs: ModelSpec):
+        self.specs = specs
 
         # 30 days of validation unless updated
         self.validation_days = 30
         self._base_data = None
 
-    #========================================
-    # Constructing
-    #========================================
-    @classmethod
-    def from_neutral_probability(cls, data: "BlackListDataExtractionBase", lookback_days: int, neutral_probability: float) -> "BlackListModel":
-        scoring = ScoringMacro(neutral_probability)
-        return cls(data, lookback_days, scoring)
+        self.data = self.specs.build_filtered()
 
     #========================================
-    # Saving / Loading
+    # Updater methods
     #========================================
-    def to_dict(self) -> dict:
-        """The trained parameters only: no data, no database connection."""
-        data_cls = type(self.data)
-        return {
-            "data_class": f"{data_cls.__module__}:{data_cls.__qualname__}",
-            "merchant_id": self.data.merchant_id,
-            "fraud_type": self.fraud_type,
-            "lookback_days": int(self.lookback_days),
-            "neutral_probability": float(self.scoring.neutral_probability),
-        }
-
-    @classmethod
-    def from_dict(cls, params: dict) -> "BlackListModel":
-        """Rebuilds the model from to_dict's output. The data is extracted from the database
-        again (lazily, on first use), so the analysis runs on current data."""
-        module_name, class_name = params["data_class"].split(":")
-        data_cls = getattr(importlib.import_module(module_name), class_name)
-        data = data_cls(params["merchant_id"]).filter_fraud_type(params["fraud_type"])
-        return cls.from_neutral_probability(data, params["lookback_days"], params["neutral_probability"])
-
-    def save(self, path: str | Path) -> None:
-        Path(path).write_text(json.dumps(self.to_dict(), indent=2))
-
-    @classmethod
-    def load(cls, path: str | Path) -> "BlackListModel":
-        return cls.from_dict(json.loads(Path(path).read_text()))
+    def update_validation_period(self, n) -> None:
+        self.validation_days = n
+        self._base_data = None
 
     #========================================
-    # Static Properties
-    #========================================
-    @property
-    def data(self) -> "BlackListDataExtractionBase":
-        return self._data
-
-    @property
-    def fraud_type(self) -> str:
-        fraud_types = self.data.fraud_type
-        if len(fraud_types) != 1:
-            raise BlackListValueError(f"model data must hold one fraud_type, found {fraud_types}")
-        return fraud_types[0]
-
-    @property
-    def lookback_days(self) -> int:
-        return self._lookback_days
-
-    @property
-    def var_name(self) -> str:
-        return self.data.var_name
-
-    @property
-    def scoring(self) -> ScoringMacro:
-        return self._scoring
-
-    #========================================
-    # Lazy Properties
+    # Lazy Load methods
     #========================================
     @property
     def base_data(self) -> DuckDBPyRelation:
 
         if self._base_data is None:
-            df = self.data.get_blacklist_df(self.lookback_days)
-            self._base_data = self.scoring.rate_to_score_duck(df, "var_trailing_fraud_rate", "fraud_score")
+            df = self.data.get_blacklist_df(self.specs.lookback_days)
+
+            last_date = df.max("processed_on_date").limit(1).fetchall()[0][0]
+            cutoff = last_date - timedelta(days=self.validation_days)
+            df = df.filter(ColumnExpression("processed_on_date") > ConstantExpression(cutoff))
+
+            self._base_data = self.specs.scoring.rate_to_score_duck(df, "var_trailing_fraud_rate", "fraud_score")
 
         return self._base_data
 
@@ -246,14 +168,18 @@ class BlackListModel:
         df = self.base_data.to_df()
         df = df.drop(columns=["trailing_days"])
         df = df[df["processed_on_date"] == date]
+
+        if df.empty:
+            raise BlackListValueError(f"date: {date} can not be found")
+
         df = df[["var_value", "processed_on_date", "var_trailing_payments", "var_trailing_fraud", "var_trailing_fraud_rate", "fraud_score"]]
         df["fraud_score"] = np.round(df["fraud_score"])
         df = df.rename(columns={
-            "var_value":self.var_name,
+            "var_value":self.data.var_name,
             "processed_on_date": "Transaction Date",
-            "var_trailing_payments": f"Number of Payments last {self.lookback_days} days",
-            "var_trailing_fraud": f"Number of Fraudulent Transactions last {self.lookback_days} days",
-            "var_trailing_fraud_rate": f"Fraud Rate last {self.lookback_days} days",
+            "var_trailing_payments": f"Number of Payments last {self.specs.lookback_days} days",
+            "var_trailing_fraud": f"Number of Fraudulent Transactions last {self.specs.lookback_days} days",
+            "var_trailing_fraud_rate": f"Fraud Rate last {self.specs.lookback_days} days",
             "fraud_score": "Fraud Score",
         })
         return df.sort_values(by=["Fraud Score"])
@@ -273,25 +199,3 @@ class BlackListModelAll:
             raise BlackListValueError(f"fraud_type must be one of {self.fraud_type}")
 
         return self.in_params[fraud_type]
-
-    def save(self, path: str | Path) -> None:
-        params = [model.to_dict() for model in self.in_params.values()]
-        Path(path).write_text(json.dumps(params, indent=2))
-
-    @classmethod
-    def load(cls, path: str | Path) -> "BlackListModelAll":
-        """Rebuilds every model. Models from the same extraction share one database query."""
-        extractions = {}
-        models = {}
-        for params in json.loads(Path(path).read_text()):
-            key = (params["data_class"], params["merchant_id"])
-            if key not in extractions:
-                module_name, class_name = params["data_class"].split(":")
-                data_cls = getattr(importlib.import_module(module_name), class_name)
-                extractions[key] = data_cls(params["merchant_id"])
-
-            data = extractions[key].filter_fraud_type(params["fraud_type"])
-            models[params["fraud_type"]] = BlackListModel.from_neutral_probability(
-                data, params["lookback_days"], params["neutral_probability"]
-            )
-        return cls(models)
