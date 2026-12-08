@@ -2,10 +2,11 @@ import duckdb
 import pandas as pd
 import numpy as np
 
-from pyarrow.lib import Table
 from pathlib import Path
 from duckdb import DuckDBPyRelation
 from typing import Iterable
+from pyarrow import Table
+from dataclasses import dataclass
 
 
 # Results classes
@@ -24,7 +25,9 @@ class ScoringMacro:
     def __init__(self, neutral_probability: float):
         self.neutral_probability = neutral_probability
         self._neutral_log_odds = np.log(self.neutral_probability / (1-self.neutral_probability))
-        self._register_duckdb()
+        # one macro per instance: models for different fraud types have different neutral rates
+        self.macro_name = f"rate_to_score_{id(self)}"
+        self._register_duckdb(self.macro_name)
 
     @classmethod
     def from_oot_data(cls, table: Table) -> "ScoringMacro":
@@ -49,19 +52,28 @@ class ScoringMacro:
         """)
 
     def rate_to_score_duck(self, table: DuckDBPyRelation, rate_name: str, out_name: str) -> DuckDBPyRelation:
-        return table.project(f"*, rate_to_score({rate_name}) as {out_name}")
-
+        return table.project(f"*, {self.macro_name}({rate_name}) as {out_name}")
 
 
 class BlackListModel:
 
-    def __init__(self, base_data: Table, lookback_days: int, var_name: str):
-        self.__base_data = base_data
+    def __init__(self, lookback_days: int, var_name: str, ext_df: callable, scoring: ScoringMacro):
         self._lookback_days = lookback_days
         self._var_name = var_name
+        self._ext_df = ext_df
+        self._scoring = scoring
 
+        # 30 days of validation unless updated
+        self.validation_days = 30
         self._base_data = None
-        self._scoring = None
+
+    #========================================
+    # Constructing
+    #========================================
+    @classmethod
+    def from_neutral_probability(cls, lookback_days: int, var_name: str, ext_df: callable, neutral_probability: float) -> "BlackListModel":
+        scoring = ScoringMacro(neutral_probability)
+        return cls(lookback_days, var_name, ext_df, scoring)
 
     #========================================
     # Static Properties
@@ -74,23 +86,25 @@ class BlackListModel:
     def var_name(self) -> str:
         return self._var_name
 
-    #========================================
-    # Lazy variables
-    #========================================
+    @property
+    def ext_df(self) -> callable:
+        return self._ext_df
+
     @property
     def scoring(self) -> ScoringMacro:
-
-        if self._scoring is None:
-            self._scoring = ScoringMacro.from_oot_data(self.__base_data)
-
         return self._scoring
 
-    @property
+    #========================================
+    # Lazy Properties
+    #========================================
+    @property  
     def base_data(self) -> Table:
+        from calcs.blacklist.base import BlackListBase
 
         if self._base_data is None:
-            base_data = self.__base_data
-            self._base_data = self.scoring.rate_to_score_duck(base_data, "var_trailing_fraud_rate", "fraud_score")
+            df = self.ext_df()
+            df = BlackListBase.black_list_df(df, self.lookback_days)
+            self._base_data = self.scoring.rate_to_score_duck(df, "var_trailing_fraud_rate", "fraud_score")
 
         return self._base_data
 
@@ -201,3 +215,15 @@ class BlackListModel:
             "fraud_score": "Fraud Score",
         })
         return df.sort_values(by=["Fraud Score"])
+
+
+@dataclass(frozen=True)
+class BlackListModelAll:
+    in_params: dict[str: BlackListModel]
+
+    def get(self, fraud_type: str) -> int:
+
+        if fraud_type not in self.in_params.keys():
+            raise BlackListValueError(f"fraud_type must be one of {self.fraud_type.keys()}")
+
+        return self.in_params[fraud_type]

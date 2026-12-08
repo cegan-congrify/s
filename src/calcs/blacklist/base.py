@@ -7,7 +7,7 @@ from duckdb import DuckDBPyRelation
 from typing import Iterable
 
 from utils.clickhouse import get_clickhouse_client
-from calcs.blacklist.model import BlackListModel
+from calcs.blacklist.model import BlackListModel, BlackListModelAll, ScoringMacro
 
 
 
@@ -69,35 +69,50 @@ class BlackListBase(ABC):
         return duckdb.sql(sql)
 
     @staticmethod
-    def curve_area_all_days(train: DuckDBPyRelation) -> dict[int: float]:
-        """Area under the fraud-prevented (y) vs approvals-lost (x) curve, one per group_by group,
-        by the trapezoid rule starting from (0, 0). Groups with an undefined rate (0/0) give NULL."""
+    def curve_area_all_days(train: DuckDBPyRelation) -> dict[str, dict[int, float]]:
+        """Area under the fraud-prevented (y) vs approvals-lost (x) curve, per fraud_type and
+        trailing_days, by the trapezoid rule starting from (0, 0). Groups with an undefined rate
+        (0/0) give NULL. Returns {fraud_type: {trailing_days: auc}}."""
         sql = Path("src/calcs/blacklist/sql/curve_area_all_days.sql").read_text()
-        return duckdb.sql(sql).to_df().set_index("trailing_days")["auc"].to_dict()
+        out: dict[str, dict[int, float]] = {}
+        for fraud_type, days, auc in duckdb.sql(sql).fetchall():
+            out.setdefault(fraud_type, {})[days] = auc
+        return out
 
     @staticmethod
-    def filter_and_validate(df: DuckDBPyRelation, days: int) -> float:
-        """Scores one sample (Validation / Out-of-Time) for a single lookback."""
-        scored = BlackListBase.score_df(df.filter(f"trailing_days = {days}"))
-        return BlackListBase.curve_area_all_days(scored)[days]
+    def filter_and_validate(df: DuckDBPyRelation, fraud_type: str, days: int) -> float:
+        """Scores one sample (Validation / Out-of-Time) for a single fraud_type and lookback."""
+        scored = BlackListBase.score_df(
+            df.filter(f"fraud_type = '{fraud_type}' and trailing_days = {days}")
+        )
+        return BlackListBase.curve_area_all_days(scored).get(fraud_type, {}).get(days)
 
+    @staticmethod
+    def black_list_df(df: DuckDBPyRelation , trailing_days: int | Iterable[int]) -> DuckDBPyRelation:
+        """
+        """
+        if isinstance(trailing_days, int):
+            trailing_days = [trailing_days]
+
+        sql = Path("src/calcs/blacklist/sql/lookback_calcs.sql").read_text()      
+        out = duckdb.sql(sql, params={"trailing_days": trailing_days})
+        return out
+        
     #========================================
     # Hidden Methods
     #========================================
     def _black_list_df(self, trailing_days: Iterable[int]) -> DuckDBPyRelation:
         """
         """
-        df = self.df
-        sql = Path("src/calcs/blacklist/sql/lookback_calcs.sql").read_text()      
-        out = duckdb.sql(sql, params={"trailing_days": trailing_days})
-        return out
+        return BlackListBase.black_list_df(self.df, trailing_days)
 
     def _create_output_class(self, data: DuckDBPyRelation, lookback_days: int):
-        base_data = data.filter(f"trailing_days = {lookback_days} and has_full_window").drop("has_full_window")
+        scoring = ScoringMacro.from_oot_data(data)
         return BlackListModel(
-            base_data=duckdb.from_arrow(base_data),
             lookback_days=lookback_days,
-            var_name=self.var_name
+            var_name=self.var_name,
+            ext_df=self.ext_df,
+            scoring=scoring
         )
         
     #========================================
@@ -133,7 +148,9 @@ class BlackListBase(ABC):
     #========================================
     # Training Methods
     #========================================
-    def train(self):
+    def train(self) -> dict[str, BlackListModel]:
+        """Picks the best lookback for each fraud_type separately.
+        Returns {fraud_type: BlackListModel}."""
 
         logger.info("Training lookback over trailing_days=%s", self.DAY_STRESS)
 
@@ -141,18 +158,26 @@ class BlackListBase(ABC):
         train, test, oot = self.sample(abt, 5)
 
         train_days = BlackListBase.score_df(train)
+        all_scores = BlackListBase.curve_area_all_days(train_days)
 
-        scores = BlackListBase.curve_area_all_days(train_days)
-        for days, auc in scores.items():
-            logger.info("trailing_days=%3d  auc=%.4f", days, auc)
+        models = {}
+        for fraud_type, scores in all_scores.items():
+            scores = {d: a for d, a in scores.items() if a is not None}
+            for days, auc in scores.items():
+                logger.info("[%s] trailing_days=%3d  auc=%.4f", fraud_type, days, auc)
 
-        lb_days = max(scores, key=scores.get)
-        logger.info("Best trailing_days=%d (auc=%.4f)", lb_days, scores[lb_days])
+            if not scores:
+                logger.warning("[%s] no valid AUC, skipping", fraud_type)
+                continue
 
-        test_score = BlackListBase.filter_and_validate(test, lb_days)
-        oot_score  = BlackListBase.filter_and_validate(oot, lb_days)
+            lb_days = max(scores, key=scores.get)
+            test_score = BlackListBase.filter_and_validate(test, fraud_type, lb_days)
+            oot_score  = BlackListBase.filter_and_validate(oot, fraud_type, lb_days)
 
-        logger.info("trailing_days=%d  train auc=%.4f  validation auc=%.4f  oot auc=%.4f",
-                    lb_days, scores[lb_days], test_score, oot_score)
+            fmt = lambda a: "n/a" if a is None else f"{a:.4f}"
+            logger.info("[%s] best trailing_days=%d  train auc=%.4f  validation auc=%s  oot auc=%s",
+                        fraud_type, lb_days, scores[lb_days], fmt(test_score), fmt(oot_score))
 
-        return self._create_output_class(oot, lb_days)
+            models[fraud_type] = self._create_output_class(oot, lb_days)
+
+        return BlackListModelAll(models)

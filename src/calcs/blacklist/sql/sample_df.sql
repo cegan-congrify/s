@@ -60,7 +60,9 @@ with agg_df as (
 
 )
 
-select  bse.var_value
+-- distinct: df has a row per fraud_type, but a BIN-day gets one label whatever the fraud_type
+select  distinct
+        bse.var_value
     ,   bse.processed_on_date
     ,   case when pre_dimension = 'Out-of-Time' then 'Out-of-Time'
             when fold = 1 then 'Validation'

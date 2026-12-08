@@ -1,5 +1,6 @@
 -- DuckDB query, run against the `df` table registered by BlackListBase._black_list_df.
--- `df` is already aggregated to one row per var_value per day (see ext_df).
+-- `df` is already aggregated to one row per fraud_type, var_value and day (see ext_df).
+-- Every fraud_type is calculated independently: it's part of every partition below.
 -- `var_value` is the field being assessed (e.g. var), aliased in each subclass's ext_df.
 -- Parameters: $trailing_days (int[])
 --
@@ -17,7 +18,8 @@ with lookbacks as (
 
 ) , days as (
 
-    select  var_value
+    select  fraud_type
+        ,   var_value
         ,   processed_on_date::date as processed_on_date
         ,   num_payments
         ,   num_fraud
@@ -26,40 +28,42 @@ with lookbacks as (
 
 ) , events as (
 
-    select  d.var_value, d.processed_on_date, l.trailing_days, d.num_payments, d.num_fraud
+    select  d.fraud_type, d.var_value, d.processed_on_date, l.trailing_days, d.num_payments, d.num_fraud
     from days as d cross join lookbacks as l
 
     union all
 
-    select  d.var_value, d.processed_on_date + 1, l.trailing_days, 0, 0
+    select  d.fraud_type, d.var_value, d.processed_on_date + 1, l.trailing_days, 0, 0
     from days as d cross join lookbacks as l
 
     union all
 
-    select  d.var_value, d.processed_on_date + (l.trailing_days + 1), l.trailing_days, 0, 0
+    select  d.fraud_type, d.var_value, d.processed_on_date + (l.trailing_days + 1), l.trailing_days, 0, 0
     from days as d cross join lookbacks as l
 
     union all
 
-    select  d.var_value, min(d.processed_on_date) + l.trailing_days, l.trailing_days, 0, 0
+    select  d.fraud_type, d.var_value, min(d.processed_on_date) + l.trailing_days, l.trailing_days, 0, 0
     from days as d cross join lookbacks as l
-    group by d.var_value, l.trailing_days
+    group by d.fraud_type, d.var_value, l.trailing_days
 
 ) , filled as (
 
-    -- one row per var_value, day and lookback, up to the last date in the data
-    select  var_value
+    -- one row per fraud_type, var_value, day and lookback, up to the last date in the data
+    select  fraud_type
+        ,   var_value
         ,   processed_on_date
         ,   trailing_days
         ,   sum(num_payments) as num_payments
         ,   sum(num_fraud)    as num_fraud
     from events
     where processed_on_date <= (select max(processed_on_date) from days)
-    group by 1, 2, 3
+    group by 1, 2, 3, 4
 
 )
 
-select  var_value
+select  fraud_type
+    ,   var_value
     ,   processed_on_date
 
     ,   trailing_days
@@ -78,20 +82,20 @@ select  var_value
     -- true once this var_value has trailing_days days of history. Before that its trailing
     -- rate comes from a partial window, so apply_blacklist.sql won't let it trigger a block.
     -- The rows are still kept so their payments and frauds count in the totals.
-    ,   processed_on_date >= min(processed_on_date) over (partition by var_value, trailing_days)
+    ,   processed_on_date >= min(processed_on_date) over (partition by fraud_type, var_value, trailing_days)
                              + to_days(trailing_days::int)  as has_full_window
 
 from filled
 window
     var_trail as (
-        partition by var_value, trailing_days
+        partition by fraud_type, var_value, trailing_days
         order by processed_on_date
         range between to_days(trailing_days::int) preceding and interval 1 day preceding
     ),
     all_trail as (
-        partition by trailing_days
+        partition by fraud_type, trailing_days
         order by processed_on_date
         range between to_days(trailing_days::int) preceding and interval 1 day preceding
     )
 
-order by processed_on_date, var_value
+order by fraud_type, processed_on_date, var_value
