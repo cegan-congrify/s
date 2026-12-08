@@ -109,13 +109,13 @@ class BlackListDataExtractionBase(ABC):
     # Static Methods
     #========================================
     @staticmethod
-    def black_list_df(df: DuckDBPyRelation, trailing_days: int | Iterable[int]) -> DuckDBPyRelation:
+    def black_list_df(df: DuckDBPyRelation, trailing_days: int | Iterable[int], prior_strength: float = 0) -> DuckDBPyRelation:
         """Trailing payments, fraud and fraud rate per var_value, day and trailing_days."""
         if isinstance(trailing_days, int):
             trailing_days = [trailing_days]
 
         sql = Path("src/calcs/blacklist/sql/lookback_calcs.sql").read_text()
-        return duckdb.sql(sql, params={"trailing_days": list(trailing_days)})
+        return duckdb.sql(sql, params={"trailing_days": list(trailing_days), "prior_strength": prior_strength})
 
     @staticmethod
     def filter_sample(df: DuckDBPyRelation, dim: str) -> DuckDBPyRelation:
@@ -124,14 +124,30 @@ class BlackListDataExtractionBase(ABC):
     #========================================
     # Data Methods
     #========================================
-    def get_blacklist_df(self, trailing_days: int | Iterable[int]) -> DuckDBPyRelation:
-        return self.black_list_df(self.df, trailing_days)
+    def get_blacklist_df(self, trailing_days: int | Iterable[int], prior_strength: float = 0) -> DuckDBPyRelation:
+        return self.black_list_df(self.df, trailing_days, prior_strength)
 
     def get_sample_dim(self, n_folds: int = 5) -> DuckDBPyRelation:
         df = self.df  # read by sample_df.sql
 
         sql = Path("src/calcs/blacklist/sql/sample_df.sql").read_text()
         return duckdb.sql(sql, params={"n_folds": n_folds})
+
+    def estimate_prior_strength(self, n_folds: int = 5, max_prior_strength: float = 10_000) -> dict[str, float | None]:
+        """Empirical Bayes estimate of the shrinkage prior strength (alpha, in pseudo-payments)
+        per fraud_type, from Train rows only. None where it's undefined (e.g. no fraud)."""
+        df = self.df  # read by estimate_prior.sql
+        sample_dim = self.get_sample_dim(n_folds)  # read by estimate_prior.sql
+
+        sql = Path("src/calcs/blacklist/sql/estimate_prior.sql").read_text()
+        rows = duckdb.sql(sql, params={"max_prior_strength": float(max_prior_strength)}).fetchall()
+
+        out = {}
+        for fraud_type, p, k, n, rho, alpha in rows:
+            logger.info("[%s] prior: merchant rate=%s  var_values=%d  payments=%d  rho=%s  alpha=%s",
+                        fraud_type, p, k, n, rho, alpha)
+            out[fraud_type] = alpha
+        return out
 
     def sample(self, table_df: DuckDBPyRelation, n_folds: int = 5) -> tuple[DuckDBPyRelation, DuckDBPyRelation, DuckDBPyRelation]:
         """Splits table_df into Train / Validation / Out-of-Time samples by var_value-day."""
@@ -168,6 +184,7 @@ class BlackListBase(ABC):
     """Trains a BlackListModel per fraud_type on the data from a BlackListDataExtractionBase."""
 
     DAY_STRESS = [3, 5, 7, 10, 14, 21, 28, 30, 45, 60, 90]
+    PRIOR_STRENGTH = [0, 25, 50, 100, 200, 500, 1000]
 
     def __init__(self, data: BlackListDataExtractionBase):
         self._data = data
@@ -209,6 +226,11 @@ class BlackListBase(ABC):
         )
         return BlackListBase.curve_area_all_days(scored).get(fraud_type, {}).get(days)
 
+    @staticmethod
+    def estimate_prior(df: DuckDBPyRelation) -> dict[str: float]:
+        sql = Path("src/calcs/blacklist/sql/estimate_prior.sql").read_text()
+        return duckdb.sql(sql).to_df().set_index("fraud_type")["prior_strength"].to_dict()
+
     #========================================
     # Training Methods
     #========================================
@@ -238,12 +260,17 @@ class BlackListBase(ABC):
         logger.info("[%s] best trailing_days=%d  train auc=%.4f  validation auc=%s  oot auc=%s",
                     fraud_type, lb_days, scores[lb_days], fmt(test_score), fmt(oot_score))
 
+        # 
+        prior = self.estimate_prior(train)[fraud_type]
+        logger.info("[%s] estimated prior strength (alpha, pseudo-payments)=%s", fraud_type, prior)
+
         data_class = ModelSpec(
             extractor_cls=type(self.data),
             merchant_id=data.merchant_id,
             lookback_days=lb_days,
             scoring=ScoringMacro.from_oot_data(oot),
-            fraud_type=fraud_type
+            fraud_type=fraud_type,
+            prior=prior,
         )
 
         return BlackListModel(data_class)

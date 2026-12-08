@@ -27,6 +27,7 @@ class ModelSpec:
     lookback_days: int
     scoring: ScoringMacro
     fraud_type: str
+    prior: float
 
     def build(self) -> BlackListDataExtractionBase:
         return self.extractor_cls(self.merchant_id)
@@ -62,13 +63,13 @@ class BlackListModel:
     def base_data(self) -> DuckDBPyRelation:
 
         if self._base_data is None:
-            df = self.data.get_blacklist_df(self.specs.lookback_days)
+            df = self.data.get_blacklist_df(self.specs.lookback_days, self.specs.prior)
 
             last_date = df.max("processed_on_date").limit(1).fetchall()[0][0]
             cutoff = last_date - timedelta(days=self.validation_days)
             df = df.filter(ColumnExpression("processed_on_date") > ConstantExpression(cutoff))
 
-            self._base_data = self.specs.scoring.rate_to_score_duck(df, "var_trailing_fraud_rate", "fraud_score")
+            self._base_data = self.specs.scoring.rate_to_score_duck(df, "var_shrunk_fraud_rate", "fraud_score")
 
         return self._base_data
 
