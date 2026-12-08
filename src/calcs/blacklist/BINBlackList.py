@@ -2,10 +2,10 @@ import duckdb
 
 from duckdb import DuckDBPyRelation
 
-from calcs.blacklist.base import BlackListBase
+from calcs.blacklist.base import BlackListBase, BlackListDataExtractionBase
 
 
-class BINBlackList(BlackListBase):
+class BINBlackListDataExtraction(BlackListDataExtractionBase):
 
     def __init__(self, merchant_id: str):
         super().__init__(merchant_id)
@@ -108,3 +108,10 @@ class BINBlackList(BlackListBase):
 
         rel = duckdb.from_arrow(tbl)         # or make a relation explicitly
         return rel
+
+
+class BINBlackList(BlackListBase):
+
+    def __init__(self, merchant_id: str):
+        data = BINBlackListDataExtraction(merchant_id)
+        super().__init__(data)

@@ -1,12 +1,17 @@
 import duckdb
+import importlib
+import json
 import pandas as pd
 import numpy as np
 
 from pathlib import Path
 from duckdb import DuckDBPyRelation
-from typing import Iterable
+from typing import Iterable, TYPE_CHECKING
 from pyarrow import Table
 from dataclasses import dataclass
+
+if TYPE_CHECKING:  # base.py imports this module, so only import it for type hints
+    from calcs.blacklist.base import BlackListDataExtractionBase
 
 
 # Results classes
@@ -55,12 +60,14 @@ class ScoringMacro:
         return table.project(f"*, {self.macro_name}({rate_name}) as {out_name}")
 
 
-class BlackListModel:
 
-    def __init__(self, lookback_days: int, var_name: str, ext_df: callable, scoring: ScoringMacro):
+
+class BlackListModel:
+    """A trained blacklist for one fraud_type: the data it runs on, its lookback and its scoring."""
+
+    def __init__(self, data: "BlackListDataExtractionBase", lookback_days: int, scoring: ScoringMacro):
+        self._data = data
         self._lookback_days = lookback_days
-        self._var_name = var_name
-        self._ext_df = ext_df
         self._scoring = scoring
 
         # 30 days of validation unless updated
@@ -71,24 +78,61 @@ class BlackListModel:
     # Constructing
     #========================================
     @classmethod
-    def from_neutral_probability(cls, lookback_days: int, var_name: str, ext_df: callable, neutral_probability: float) -> "BlackListModel":
+    def from_neutral_probability(cls, data: "BlackListDataExtractionBase", lookback_days: int, neutral_probability: float) -> "BlackListModel":
         scoring = ScoringMacro(neutral_probability)
-        return cls(lookback_days, var_name, ext_df, scoring)
+        return cls(data, lookback_days, scoring)
+
+    #========================================
+    # Saving / Loading
+    #========================================
+    def to_dict(self) -> dict:
+        """The trained parameters only: no data, no database connection."""
+        data_cls = type(self.data)
+        return {
+            "data_class": f"{data_cls.__module__}:{data_cls.__qualname__}",
+            "merchant_id": self.data.merchant_id,
+            "fraud_type": self.fraud_type,
+            "lookback_days": int(self.lookback_days),
+            "neutral_probability": float(self.scoring.neutral_probability),
+        }
+
+    @classmethod
+    def from_dict(cls, params: dict) -> "BlackListModel":
+        """Rebuilds the model from to_dict's output. The data is extracted from the database
+        again (lazily, on first use), so the analysis runs on current data."""
+        module_name, class_name = params["data_class"].split(":")
+        data_cls = getattr(importlib.import_module(module_name), class_name)
+        data = data_cls(params["merchant_id"]).filter_fraud_type(params["fraud_type"])
+        return cls.from_neutral_probability(data, params["lookback_days"], params["neutral_probability"])
+
+    def save(self, path: str | Path) -> None:
+        Path(path).write_text(json.dumps(self.to_dict(), indent=2))
+
+    @classmethod
+    def load(cls, path: str | Path) -> "BlackListModel":
+        return cls.from_dict(json.loads(Path(path).read_text()))
 
     #========================================
     # Static Properties
     #========================================
+    @property
+    def data(self) -> "BlackListDataExtractionBase":
+        return self._data
+
+    @property
+    def fraud_type(self) -> str:
+        fraud_types = self.data.fraud_type
+        if len(fraud_types) != 1:
+            raise BlackListValueError(f"model data must hold one fraud_type, found {fraud_types}")
+        return fraud_types[0]
+
     @property
     def lookback_days(self) -> int:
         return self._lookback_days
 
     @property
     def var_name(self) -> str:
-        return self._var_name
-
-    @property
-    def ext_df(self) -> callable:
-        return self._ext_df
+        return self.data.var_name
 
     @property
     def scoring(self) -> ScoringMacro:
@@ -97,13 +141,11 @@ class BlackListModel:
     #========================================
     # Lazy Properties
     #========================================
-    @property  
-    def base_data(self) -> Table:
-        from calcs.blacklist.base import BlackListBase
+    @property
+    def base_data(self) -> DuckDBPyRelation:
 
         if self._base_data is None:
-            df = self.ext_df()
-            df = BlackListBase.black_list_df(df, self.lookback_days)
+            df = self.data.get_blacklist_df(self.lookback_days)
             self._base_data = self.scoring.rate_to_score_duck(df, "var_trailing_fraud_rate", "fraud_score")
 
         return self._base_data
@@ -219,11 +261,37 @@ class BlackListModel:
 
 @dataclass(frozen=True)
 class BlackListModelAll:
-    in_params: dict[str: BlackListModel]
+    in_params: dict[str, BlackListModel]
 
-    def get(self, fraud_type: str) -> int:
+    @property
+    def fraud_type(self) -> list[str]:
+        return list(self.in_params.keys())
 
-        if fraud_type not in self.in_params.keys():
-            raise BlackListValueError(f"fraud_type must be one of {self.fraud_type.keys()}")
+    def get(self, fraud_type: str) -> BlackListModel:
+
+        if fraud_type not in self.in_params:
+            raise BlackListValueError(f"fraud_type must be one of {self.fraud_type}")
 
         return self.in_params[fraud_type]
+
+    def save(self, path: str | Path) -> None:
+        params = [model.to_dict() for model in self.in_params.values()]
+        Path(path).write_text(json.dumps(params, indent=2))
+
+    @classmethod
+    def load(cls, path: str | Path) -> "BlackListModelAll":
+        """Rebuilds every model. Models from the same extraction share one database query."""
+        extractions = {}
+        models = {}
+        for params in json.loads(Path(path).read_text()):
+            key = (params["data_class"], params["merchant_id"])
+            if key not in extractions:
+                module_name, class_name = params["data_class"].split(":")
+                data_cls = getattr(importlib.import_module(module_name), class_name)
+                extractions[key] = data_cls(params["merchant_id"])
+
+            data = extractions[key].filter_fraud_type(params["fraud_type"])
+            models[params["fraud_type"]] = BlackListModel.from_neutral_probability(
+                data, params["lookback_days"], params["neutral_probability"]
+            )
+        return cls(models)
