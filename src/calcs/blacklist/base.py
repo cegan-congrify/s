@@ -59,6 +59,8 @@ class BlackListDataExtractionBase(ABC):
     """Extracts and prepares the data for one variable (e.g. BIN). Use filter_fraud_type
     to get a copy restricted to a single fraud_type."""
 
+    N_FOLDS = 5
+
     def __init__(self, merchant_id: str):
         self.merchant_id = merchant_id
         self.ch_client = get_clickhouse_client()
@@ -127,20 +129,19 @@ class BlackListDataExtractionBase(ABC):
     def get_blacklist_df(self, trailing_days: int | Iterable[int], prior_strength: float = 0) -> DuckDBPyRelation:
         return self.black_list_df(self.df, trailing_days, prior_strength)
 
-    def get_sample_dim(self, n_folds: int = 5) -> DuckDBPyRelation:
+    def get_sample_dim(self) -> DuckDBPyRelation:
         df = self.df  # read by sample_df.sql
 
         sql = Path("src/calcs/blacklist/sql/sample_df.sql").read_text()
-        return duckdb.sql(sql, params={"n_folds": n_folds})
+        return duckdb.sql(sql, params={"n_folds": self.N_FOLDS})
 
-    def estimate_prior_strength(self, n_folds: int = 5, max_prior_strength: float = 10_000) -> dict[str, float | None]:
+    def estimate_prior_strength(self) -> dict[str, float | None]:
         """Empirical Bayes estimate of the shrinkage prior strength (alpha, in pseudo-payments)
         per fraud_type, from Train rows only. None where it's undefined (e.g. no fraud)."""
-        df = self.df  # read by estimate_prior.sql
-        sample_dim = self.get_sample_dim(n_folds)  # read by estimate_prior.sql
+        df = self.get_sample_dim().filter("dimension = 'Train'")  # read by estimate_prior.sql
 
         sql = Path("src/calcs/blacklist/sql/estimate_prior.sql").read_text()
-        rows = duckdb.sql(sql, params={"max_prior_strength": float(max_prior_strength)}).fetchall()
+        rows = duckdb.sql(sql).fetchall()
 
         out = {}
         for fraud_type, p, k, n, rho, alpha in rows:
@@ -149,9 +150,9 @@ class BlackListDataExtractionBase(ABC):
             out[fraud_type] = alpha
         return out
 
-    def sample(self, table_df: DuckDBPyRelation, n_folds: int = 5) -> tuple[DuckDBPyRelation, DuckDBPyRelation, DuckDBPyRelation]:
+    def sample(self, table_df: DuckDBPyRelation) -> tuple[DuckDBPyRelation, DuckDBPyRelation, DuckDBPyRelation]:
         """Splits table_df into Train / Validation / Out-of-Time samples by var_value-day."""
-        sample_dim = self.get_sample_dim(n_folds)
+        sample_dim = self.get_sample_dim()
 
         # run the whole pipeline once and keep the result in memory
         duckdb.sql("""
@@ -226,11 +227,6 @@ class BlackListBase(ABC):
         )
         return BlackListBase.curve_area_all_days(scored).get(fraud_type, {}).get(days)
 
-    @staticmethod
-    def estimate_prior(df: DuckDBPyRelation) -> dict[str: float]:
-        sql = Path("src/calcs/blacklist/sql/estimate_prior.sql").read_text()
-        return duckdb.sql(sql).to_df().set_index("fraud_type")["prior_strength"].to_dict()
-
     #========================================
     # Training Methods
     #========================================
@@ -240,8 +236,11 @@ class BlackListBase(ABC):
         """Picks the best lookback for one fraud_type. Returns None if no lookback has a valid AUC."""
         data = self.data.filter_fraud_type(fraud_type)
 
-        abt = data.get_blacklist_df(self.DAY_STRESS)
-        train, test, oot = data.sample(abt, 5)
+        # Estimate the Prior
+        prior = data.estimate_prior_strength()[fraud_type]
+
+        abt = data.get_blacklist_df(self.DAY_STRESS, prior)
+        train, test, oot = data.sample(abt)
 
         scores = self.curve_area_all_days(self.score_df(train)).get(fraud_type, {})
         scores = {d: a for d, a in scores.items() if a is not None}
@@ -259,11 +258,6 @@ class BlackListBase(ABC):
         fmt = lambda a: "n/a" if a is None else f"{a:.4f}"
         logger.info("[%s] best trailing_days=%d  train auc=%.4f  validation auc=%s  oot auc=%s",
                     fraud_type, lb_days, scores[lb_days], fmt(test_score), fmt(oot_score))
-
-        # 
-        prior_train = train.filter(f"trailing_days = {lb_days}")  # removing the double counting
-        prior = self.estimate_prior(prior_train)[fraud_type]
-        logger.info("[%s] estimated prior strength (alpha, pseudo-payments)=%s", fraud_type, prior)
 
         data_class = ModelSpec(
             extractor_cls=type(self.data),

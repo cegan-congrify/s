@@ -79,8 +79,8 @@ select  fraud_type
     ,   case when var_trailing_payments = 0 then 0 else var_trailing_fraud / var_trailing_payments end as var_trailing_fraud_rate
     ,   case when all_trailing_payments = 0 then 0 else all_trailing_fraud / all_trailing_payments end as all_trailing_fraud_rate
 
-    ,   (var_trailing_fraud + $prior_strength * all_trailing_fraud_rate)
-            / (var_trailing_payments + $prior_strength)     as var_shrunk_fraud_rate
+    ,   (coalesce(var_trailing_fraud, 0) + $prior_strength * all_trailing_fraud_rate)
+            / nullif(coalesce(var_trailing_payments, 0) + $prior_strength, 0)   as var_shrunk_fraud_rate
 
     -- true once this var_value has trailing_days days of history. Before that its trailing
     -- rate comes from a partial window, so apply_blacklist.sql won't let it trigger a block.

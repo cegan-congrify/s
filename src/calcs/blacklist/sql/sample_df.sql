@@ -6,7 +6,7 @@
 with agg_df as (
 
     select  *
-        ,   case when processed_on_date >= max(processed_on_date) over () - 30 then 'Out-of-Time'
+        ,   case when processed_on_date >= max(processed_on_date) over (partition by fraud_type) - 30 then 'Out-of-Time'
                 else 'Train'
                 end                as pre_dimension
     from df
@@ -66,6 +66,8 @@ with agg_df as (
 select  bse.var_value
     ,   bse.fraud_type
     ,   bse.processed_on_date
+    ,   bse.num_payments
+    ,   bse.num_fraud
     ,   case when pre_dimension = 'Out-of-Time' then 'Out-of-Time'
             when fold = 1 then 'Validation'
             else 'Train'
