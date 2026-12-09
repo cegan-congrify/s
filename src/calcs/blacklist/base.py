@@ -261,7 +261,8 @@ class BlackListBase(ABC):
                     fraud_type, lb_days, scores[lb_days], fmt(test_score), fmt(oot_score))
 
         # 
-        prior = self.estimate_prior(train)[fraud_type]
+        prior_train = train.filter(f"trailing_days = {lb_days}")  # removing the double counting
+        prior = self.estimate_prior(prior_train)[fraud_type]
         logger.info("[%s] estimated prior strength (alpha, pseudo-payments)=%s", fraud_type, prior)
 
         data_class = ModelSpec(
