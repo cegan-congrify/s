@@ -20,18 +20,19 @@ with agg_df as (
 ) , bin_fraud_rate as (
 
     select  var_value
+        ,   fraud_type
         ,   sum(num_payments) as num_payments
         ,   sum(num_fraud) / sum(num_payments) as fraud_rate
     from train
-    group by 1
+    group by 1, 2
 
 ) , strata as (
 
     select  *
-        ,   ntile(4) over (order by num_payments) as volume_band
+        ,   ntile(4) over (partition by fraud_type order by num_payments) as volume_band
         -- BINs with no fraud get their own band, so zero-rate ties don't spill into the rate bands
         ,   case when fraud_rate = 0 then 0
-                 else ntile(4) over (partition by fraud_rate > 0 order by fraud_rate)
+                 else ntile(4) over (partition by fraud_type, fraud_rate > 0 order by fraud_rate)
             end                                   as fraud_band
     from bin_fraud_rate
 
@@ -40,7 +41,7 @@ with agg_df as (
     -- within each stratum, consecutive groups of $n_folds BINs of similar volume
     select  *
         ,   floor((row_number() over (
-                partition by fraud_band, volume_band
+                partition by fraud_type, fraud_band, volume_band
                 order by num_payments desc, var_value
             ) - 1) / $n_folds)::int as block
     from strata
@@ -52,8 +53,9 @@ with agg_df as (
     select  var_value
         ,   fraud_band
         ,   volume_band
+        ,   fraud_type
         ,   row_number() over (
-                partition by fraud_band, volume_band, block
+                partition by fraud_type, fraud_band, volume_band, block
                 order by hash(var_value::varchar || '0')
             ) - 1 as fold
     from bin_blocks
@@ -61,8 +63,8 @@ with agg_df as (
 )
 
 -- distinct: df has a row per fraud_type, but a BIN-day gets one label whatever the fraud_type
-select  distinct
-        bse.var_value
+select  bse.var_value
+    ,   bse.fraud_type
     ,   bse.processed_on_date
     ,   case when pre_dimension = 'Out-of-Time' then 'Out-of-Time'
             when fold = 1 then 'Validation'
@@ -72,6 +74,8 @@ select  distinct
 from agg_df as bse
 left join bin_sample as dim
     on bse.var_value = dim.var_value
-order by bse.processed_on_date, bse.var_value
+    and bse.fraud_type = dim.fraud_type
+
+order by bse.processed_on_date, bse.var_value, bse.fraud_type
 
 ;

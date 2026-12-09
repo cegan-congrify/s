@@ -158,7 +158,7 @@ class BlackListDataExtractionBase(ABC):
             create or replace temp table full_sample as
             select t.*, s.dimension
             from table_df as t
-            inner join sample_dim as s using (var_value, processed_on_date)
+            inner join sample_dim as s using (fraud_type, var_value, processed_on_date)
         """)
         full_df = duckdb.table("full_sample")
 
