@@ -1,34 +1,48 @@
-with fwd as (
+-- DuckDB query, run against `table_df`: payment-day rows of lookback_calcs.sql for one sample
+-- (Train / Validation / Out-of-Time), with num_payments, num_fraud and block_score.
+--
+-- Threshold-free curve of the one-way blacklist at payment level. A payment is blocked at
+-- threshold t when its var_value's block_score (running max of the shrunk rate) is >= t, so
+-- sweeping t from high to low is the same as sorting payments by block_score descending.
+-- One point per distinct block_score:
+--     x = approval_loss_rate     share of approved payments blocked
+--     y = fraud_prevention_rate  share of fraud blocked
+-- Payments with no score yet (NULL) come last: no threshold blocks them, the curve ends at (1, 1).
 
-    select  *
-        ,   sum(num_fraud)                over w as fwd_fraud
-        ,   sum(num_payments - num_fraud) over w as fwd_good
+with by_score as (
+
+    select  fraud_type
+        ,   trailing_days
+        ,   block_score
+        ,   sum(num_fraud)                  as num_fraud
+        ,   sum(num_payments - num_fraud)   as num_good
     from table_df
-    window w as (
-        partition by fraud_type, var_value, trailing_days
-        order by processed_on_date
-        range between current row and unbounded following
-    )
+    group by 1, 2, 3
 
-) , snaps as (
-
-    select *
-    from fwd
-    -- where has_full_window
-
-) , preamble as (
+) , cum as (
 
     select  *
-        ,   sum(fwd_fraud) over r / sum(fwd_fraud) over p as fraud_prevention_rate
-        ,   sum(fwd_good)  over r / sum(fwd_good)  over p as approval_loss_rate
-        ,   sum(fwd_fraud) over p as tot_fraud
-        ,   sum(fwd_good)  over p as tot_good
-    from snaps
+        ,   sum(num_fraud) over r   as cum_fraud
+        ,   sum(num_good)  over r   as cum_good
+        ,   sum(num_fraud) over p   as tot_fraud
+        ,   sum(num_good)  over p   as tot_good
+        ,   row_number()   over r   as point
+    from by_score
     window
-        p as (partition by fraud_type, trailing_days, processed_on_date),
-        r as (partition by fraud_type, trailing_days, processed_on_date
-            order by var_shrunk_fraud_rate desc range unbounded preceding)
+        p as (partition by fraud_type, trailing_days),
+        r as (partition by fraud_type, trailing_days
+            order by block_score desc nulls last
+            rows between unbounded preceding and current row)
 
-) 
-select * from preamble 
+)
+
+select  fraud_type
+    ,   trailing_days
+    ,   point
+    ,   block_score
+    ,   cum_fraud / tot_fraud   as fraud_prevention_rate
+    ,   cum_good  / tot_good    as approval_loss_rate
+from cum
+-- the curve is undefined without both fraud and approved payments
 where tot_fraud > 0 and tot_good > 0
+order by 1, 2, 3

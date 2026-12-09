@@ -2,7 +2,11 @@
 -- `df` is already aggregated to one row per fraud_type, var_value and day (see ext_df).
 -- Every fraud_type is calculated independently: it's part of every partition below.
 -- `var_value` is the field being assessed (e.g. var), aliased in each subclass's ext_df.
--- Parameters: $trailing_days (int[])
+-- Parameters: $trailing_days (int[]), $prior_strength (double)
+--
+-- block_score: the running max of var_shrunk_fraud_rate up to and including this row. Blocks are
+-- one-way, so a var_value is blocked on a day for threshold t exactly when block_score >= t. It
+-- includes the non-payment rows below, as a breach on one of those days still blocks.
 --
 -- Instead of a row for every calendar day, each var_value gets rows only on the days its
 -- result can change. Between those days the trailing rate and has_full_window are constant,
@@ -60,7 +64,7 @@ with lookbacks as (
     where processed_on_date <= (select max(processed_on_date) from days)
     group by 1, 2, 3, 4
 
-)
+) , rates as (
 
 select  fraud_type
     ,   var_value
@@ -101,4 +105,13 @@ window
         range between to_days(trailing_days::int) preceding and interval 1 day preceding
     )
 
+)
+
+select  *
+    ,   max(var_shrunk_fraud_rate) over (
+            partition by fraud_type, var_value, trailing_days
+            order by processed_on_date
+            rows between unbounded preceding and current row
+        )                                           as block_score
+from rates
 order by fraud_type, processed_on_date, var_value

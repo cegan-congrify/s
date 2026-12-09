@@ -202,14 +202,16 @@ class BlackListBase(ABC):
     #========================================
     @staticmethod
     def score_df(table_df: DuckDBPyRelation) -> DuckDBPyRelation:
+        """The one-way blacklist's curve points: one per distinct block_score (see train.sql)."""
         sql = Path("src/calcs/blacklist/sql/train.sql").read_text()
         return duckdb.sql(sql)
 
     @staticmethod
     def curve_area_all_days(train: DuckDBPyRelation) -> dict[str, dict[int, float]]:
-        """Area under the fraud-prevented (y) vs approvals-lost (x) curve, per fraud_type and
-        trailing_days, by the trapezoid rule starting from (0, 0). Groups with an undefined rate
-        (0/0) give NULL. Returns {fraud_type: {trailing_days: auc}}."""
+        """Area under the payment-level fraud-prevented (y) vs approvals-lost (x) curve of the
+        one-way blacklist (see train.sql), per fraud_type and trailing_days, by the trapezoid rule
+        from (0, 0). Covers every threshold, so it doesn't depend on picking one.
+        Returns {fraud_type: {trailing_days: auc}}."""
         sql = Path("src/calcs/blacklist/sql/curve_area_all_days.sql").read_text()
         out: dict[str, dict[int, float]] = {}
         for fraud_type, days, auc in duckdb.sql(sql).fetchall():
