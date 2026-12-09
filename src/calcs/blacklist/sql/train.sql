@@ -14,7 +14,7 @@ with fwd as (
 
     select *
     from fwd
-    where has_full_window
+    -- where has_full_window
 
 ) , preamble as (
 

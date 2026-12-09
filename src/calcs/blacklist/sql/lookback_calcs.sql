@@ -85,8 +85,8 @@ select  fraud_type
     -- true once this var_value has trailing_days days of history. Before that its trailing
     -- rate comes from a partial window, so apply_blacklist.sql won't let it trigger a block.
     -- The rows are still kept so their payments and frauds count in the totals.
-    ,   processed_on_date >= min(processed_on_date) over (partition by fraud_type, var_value, trailing_days)
-                             + to_days(trailing_days::int)  as has_full_window
+    -- ,   processed_on_date >= min(processed_on_date) over (partition by fraud_type, var_value, trailing_days)
+    --                          + to_days(trailing_days::int)  as has_full_window
 
 from filled
 window
