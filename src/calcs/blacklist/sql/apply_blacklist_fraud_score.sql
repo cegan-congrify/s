@@ -1,5 +1,5 @@
--- DuckDB query, run against `rates` (the output of fraud_rate_escalation.sql).
--- Parameters: $fraud_rate_thresholds (double[]), $n_payments_lower_bound (int)
+-- DuckDB query, run against `black_list_df` (BlackListModel.base_data, with fraud_score).
+-- Parameters: $fraud_score_thresholds (double[])
 
 with thresholds as (
 

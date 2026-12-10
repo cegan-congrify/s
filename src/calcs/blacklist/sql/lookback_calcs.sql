@@ -1,4 +1,4 @@
--- DuckDB query, run against `txn_df` (see BlackListDataExtractionBase.txn_df): one row per
+-- DuckDB query, run against `txn_df` (BlacklistData.txn): one row per
 -- fraud_type, var_value, payment_date and dispute_date (NULL for non-fraud).
 -- Every fraud_type is calculated independently: it's part of every partition and join below.
 -- Parameters: $trailing_days (int[]), $prior_strength (double)

@@ -1,6 +1,5 @@
--- DuckDB query, run against `df` (the ext_df extract: one row per fraud_type, var_value and day)
--- and `sample_dim` (the output of sample_df.sql). Uses Train rows only, so the Validation and
--- Out-of-Time scores stay honest.
+-- DuckDB query, run against `df`: the Train rows of sample_df.sql (one row per fraud_type,
+-- var_value and payment day). Train rows only, so the Validation and Out-of-Time scores stay honest.
 --
 -- Empirical Bayes (method of moments) estimate of the beta-binomial prior strength alpha, per
 -- fraud_type, for the shrunk rate:
@@ -12,7 +11,6 @@
 -- rho is the share of the variance due to real differences between var_values rather than
 -- sampling noise. rho <= 0 means no real differences: rho is floored, so alpha hits the cap
 -- and every var_value is pulled almost fully to p.
--- Parameters: $max_prior_strength (double)
 
 with train_days as (
 
