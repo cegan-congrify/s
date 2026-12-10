@@ -272,7 +272,7 @@ class BlackListBase(ABC):
 
         return BlackListModel(data_class)
 
-    def train(self) -> BlackListModelAll:
+    def train(self) -> "BlackListModelAll":
         from calcs.blacklist.model import BlackListModelAll
 
         """Trains every fraud_type separately. Fraud types with no valid AUC are left out."""
