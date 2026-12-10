@@ -36,17 +36,11 @@ class Config:
         return list(cls.fraud_defintions.keys())
 
     @classmethod
-    def get_fraud_sql_criteria(cls, fraud_key: str) -> str:
-        """
-        A method to return the sql to extract the fraud labels
-        Dont so the defintion of fraud can be stored in one place
-        """
-        if fraud_key not in cls.fraud_keys:
-            raise ConfigError(f"Invalid fraud key: {fraud_key}. Must be one of {cls.fraud_defintions}")
-
-        var = cls.fraud_defintions[fraud_key]["var"]
-        values = cls.fraud_defintions[fraud_key]["values"]
-
-        values_sql = ", ".join("'" + v.replace("\\", "\\\\").replace("'", "\\'") + "'" for v in values)
-
-        return f"ifNull({var}, '') in ({values_sql})"
+    def fraud_parameters(cls) -> dict:
+        """The fraud definitions as ClickHouse query parameters: for each fraud key,
+        {<key>_var:Identifier} (the column) and {<key>_values:Array(String)} (the values)."""
+        params = {}
+        for key, d in cls.fraud_defintions.items():
+            params[f"{key}_var"] = d["var"]
+            params[f"{key}_values"] = list(d["values"])
+        return params

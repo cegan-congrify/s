@@ -2,6 +2,9 @@
 -- Parameters (bound by ClickHouse):
 --   {merchant_id:String}   the merchant
 --   {since:Date32}         only payments made on or after this date
+-- Fraud definitions, from config.yaml (see Config.fraud_parameters):
+--   {<fraud key>_var:Identifier}        the column the definition is checked against
+--   {<fraud key>_values:Array(String)}  the values of that column that count as fraud
 --
 -- Output, as every extract script must return (see REQUIRED_COLUMNS in extract.py):
 -- one row per fraud_type, var_value, payment_date and dispute_date (the day the fraud became
@@ -18,17 +21,7 @@ with fraud_chargebacks as (
     from harmonized_data.CHARGEBACKS_FINAL as bse
     where congrify_merchant_id = {merchant_id:String}
         and bse.payment_date_utc >= {since:Date32}
-        and dispute_reason in (
-            'Fraud (Card Not Present)',
-            'Fraud (Card Present/Stolen/Lost)',
-            'Counterfeit Card Fraud',
-            'Account Takeover Fraud',
-            'Fraudulent Application',
-            'Fraud (Social Engineering)',
-            'Unauthorized Fraud',
-            'Unknown Fraud Reason',
-            'Altered Amount'
-        )
+        and has({chargeback_fraud_values:Array(String)}, ifNull({chargeback_fraud_var:Identifier}, ''))
     group by 1
     -- Only including valid records
     having dispute_date_utc >= payment_date_utc
@@ -44,14 +37,10 @@ with fraud_chargebacks as (
         ,   argMax(tuple(bin), processed_on_utc).1                        as var_value
         ,   max(processed_on_utc)                                        as latest_processed_on_utc
         ,   argMax(
-                ifNull(reason_code, '') in (
-                    '04 : Pick-up', '41 : Lost card', '43 : Stolen card, pick-up'
-                )
+                has({lost_stolen_fraud_values:Array(String)}, ifNull({lost_stolen_fraud_var:Identifier}, ''))
             ,   processed_on_utc)                                        as is_lost_stolen_fraud
         ,   argMax(
-                ifNull(reason_code, '') in (
-                    '34 : Suspected fraud, capture', '59 : Suspected Fraud'
-                )
+                has({suspected_fraud_values:Array(String)}, ifNull({suspected_fraud_var:Identifier}, ''))
             ,   processed_on_utc)                                        as is_suspected_fraud
         ,   argMax(ifNull(status, '') = 'Approved', processed_on_utc)    as is_approved
     from harmonized_data.TRANSACTION_EVENTS_FINAL

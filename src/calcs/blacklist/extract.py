@@ -11,6 +11,7 @@ import pyarrow as pa
 
 from calcs.blacklist.sql_runner import read_sql
 from utils.clickhouse import get_clickhouse_client
+from config import Config
 
 
 # before any payment, so "since" is no filter at all
@@ -32,10 +33,14 @@ class Extractor:
         """since: only payments made on or after this date (default: all history). The daily
         scoring run only needs the last lookback_days, so it passes since to keep the query small."""
         client = client or get_clickhouse_client()
-        tbl = client.query_arrow(read_sql(self.sql_file), parameters={
-            "merchant_id": merchant_id,
-            "since": since or ALL_HISTORY,
-        })
+        tbl = client.query_arrow(
+            read_sql(self.sql_file),
+            parameters={
+                "merchant_id": merchant_id,
+                "since": since or ALL_HISTORY,
+                **Config.fraud_parameters(),   # a script uses the ones it needs
+            }
+        )
 
         missing = [c for c in REQUIRED_COLUMNS if c not in tbl.column_names]
         if missing:
