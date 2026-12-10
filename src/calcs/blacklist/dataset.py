@@ -28,13 +28,13 @@ class BlacklistData:
 
     txn: DuckDBPyRelation
     merchant_id: str
-    var_name: str = "bin"
+    var_name: str
 
     N_FOLDS: ClassVar[int] = 5
     SAMPLES: ClassVar[tuple[str, ...]] = ("Train", "Validation", "Out-of-Time")
 
     @classmethod
-    def from_merchant(cls, merchant_id: str, var_name: str = "bin", since: date | None = None,
+    def from_merchant(cls, merchant_id: str, var_name: str, since: date | None = None,
                       client=None) -> "BlacklistData":
         """Runs the ClickHouse extract. since: only payments on or after this date."""
         extractor = get_extractor(var_name)

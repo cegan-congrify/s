@@ -50,6 +50,7 @@ class Extractor:
 
 EXTRACTORS: dict[str, Extractor] = {e.var_name: e for e in [
     Extractor("bin", "extract/bin.sql"),
+    Extractor("payer_id", "extract/payer_id.sql")
 ]}
 
 
