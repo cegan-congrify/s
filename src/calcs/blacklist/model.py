@@ -65,9 +65,9 @@ class BlackListModel:
         if self._base_data is None:
             df = self.data.get_blacklist_df(self.specs.lookback_days, self.specs.prior)
 
-            last_date = df.max("processed_on_date").limit(1).fetchall()[0][0]
+            last_date = df.max("payment_date").limit(1).fetchall()[0][0]
             cutoff = last_date - timedelta(days=self.validation_days)
-            df = df.filter(ColumnExpression("processed_on_date") > ConstantExpression(cutoff))
+            df = df.filter(ColumnExpression("payment_date") > ConstantExpression(cutoff))
 
             self._base_data = self.specs.scoring.rate_to_score_duck(df, "var_shrunk_fraud_rate", "fraud_score")
 
@@ -129,14 +129,14 @@ class BlackListModel:
         """
         """
         table_df = BlackListModel._apply_bl_fraud_rate(self.base_data, fraud_rate_threshold)
-        out_df = BlackListModel._agg_blacklist_df(table_df, "processed_on_date")
+        out_df = BlackListModel._agg_blacklist_df(table_df, "payment_date")
         return BlackListTimeSeries(out_df)
 
     def blacklist_time_series_fraud_score(self, fraud_score_threshold: float) -> pd.DataFrame:
         """
         """
         table_df = BlackListModel._apply_bl_fraud_score(self.base_data, fraud_score_threshold)
-        out_df = BlackListModel._agg_blacklist_df(table_df, "processed_on_date")
+        out_df = BlackListModel._agg_blacklist_df(table_df, "payment_date")
         return BlackListTimeSeries(out_df)
 
     def fraud_rate_threshold_stress(self, fraud_rate_thresholds: list[float] = None) -> pd.DataFrame:
@@ -168,16 +168,16 @@ class BlackListModel:
         # date = pd.to_datetime(date).date
         df = self.base_data.to_df()
         df = df.drop(columns=["trailing_days"])
-        df = df[df["processed_on_date"] == date]
+        df = df[df["payment_date"] == date]
 
         if df.empty:
             raise BlackListValueError(f"date: {date} can not be found")
 
-        df = df[["var_value", "processed_on_date", "var_trailing_payments", "var_trailing_fraud", "var_trailing_fraud_rate", "fraud_score"]]
+        df = df[["var_value", "payment_date", "var_trailing_payments", "var_trailing_fraud", "var_trailing_fraud_rate", "fraud_score"]]
         df["fraud_score"] = np.round(df["fraud_score"])
         df = df.rename(columns={
             "var_value":self.data.var_name,
-            "processed_on_date": "Transaction Date",
+            "payment_date": "Transaction Date",
             "var_trailing_payments": f"Number of Payments last {self.specs.lookback_days} days",
             "var_trailing_fraud": f"Number of Fraudulent Transactions last {self.specs.lookback_days} days",
             "var_trailing_fraud_rate": f"Fraud Rate last {self.specs.lookback_days} days",

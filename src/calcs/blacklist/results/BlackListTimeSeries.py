@@ -18,7 +18,7 @@ class BlackListTimeSeries(pd.DataFrame):
         fig = make_subplots(specs=[[{"secondary_y": True}]])
 
         fig.add_trace(go.Scatter(
-            x=self["processed_on_date"],
+            x=self["payment_date"],
             y=self["fraud_rate"],
             mode='lines+markers',
             name='Fraud Rate',
@@ -26,7 +26,7 @@ class BlackListTimeSeries(pd.DataFrame):
             marker=dict(size=6)
         ))
         fig.add_trace(go.Scatter(
-            x=self["processed_on_date"],
+            x=self["payment_date"],
             y=self["fraud_rate_post_block"],
             mode='lines+markers',
             name='Hard Fraud Rate Post Block',
@@ -34,14 +34,14 @@ class BlackListTimeSeries(pd.DataFrame):
             marker=dict(size=6)
         ))
         fig.add_trace(go.Bar(
-            x=self["processed_on_date"],
+            x=self["payment_date"],
             y=self["num_fraud_prevented"],
             name='Num Fraud Prevented',
             marker=dict(color='green'),
             opacity=0.5,
         ), secondary_y=True)
         fig.add_trace(go.Bar(
-            x=self["processed_on_date"],
+            x=self["payment_date"],
             y=self["num_approved_payments_prevented"],
             name='Num Approved Payments Prevented',
             marker=dict(color='orange'),

@@ -66,6 +66,7 @@ class BlackListDataExtractionBase(ABC):
         self.ch_client = get_clickhouse_client()
 
         # cached variables
+        self._txn_df = None
         self._df = None
         self._fraud_type = None
 
@@ -75,7 +76,9 @@ class BlackListDataExtractionBase(ABC):
     @abstractmethod
     def ext_df(self) -> DuckDBPyRelation:
         """
-        Extracts a data frame from the Clickhouse database.
+        Extracts a data frame from the Clickhouse database: one row per fraud_type, var_value,
+        payment_date and dispute_date (the day the fraud became known; NULL for non-fraud),
+        with num_payments and num_fraud.
         """
         pass
 
@@ -91,10 +94,25 @@ class BlackListDataExtractionBase(ABC):
     # Lazy Properties
     #========================================
     @property
+    def txn_df(self) -> DuckDBPyRelation:
+        """The ext_df extract, keeping the dispute dates (read by lookback_calcs.sql)."""
+
+        if self._txn_df is None:
+            self._txn_df = self.ext_df()
+
+        return self._txn_df
+
+    @property
     def df(self) -> DuckDBPyRelation:
+        """One row per fraud_type, var_value and payment day, with the
+        payments made that day and how many were ever found to be fraud."""
 
         if self._df is None:
-            self._df = self.ext_df()
+            self._df = self.txn_df.aggregate(
+                "fraud_type, var_value, payment_date::date as payment_date, "
+                "sum(num_payments) as num_payments, sum(num_fraud) as num_fraud",
+                "fraud_type, var_value, payment_date::date",
+            )
 
         return self._df
 
@@ -111,8 +129,8 @@ class BlackListDataExtractionBase(ABC):
     # Static Methods
     #========================================
     @staticmethod
-    def black_list_df(df: DuckDBPyRelation, trailing_days: int | Iterable[int], prior_strength: float = 0) -> DuckDBPyRelation:
-        """Trailing payments, fraud and fraud rate per var_value, day and trailing_days."""
+    def black_list_df(txn_df: DuckDBPyRelation, trailing_days: int | Iterable[int], prior_strength: float = 0) -> DuckDBPyRelation:
+        """Trailing payments, known fraud and fraud rate per var_value, day and trailing_days."""
         if isinstance(trailing_days, int):
             trailing_days = [trailing_days]
 
@@ -127,7 +145,7 @@ class BlackListDataExtractionBase(ABC):
     # Data Methods
     #========================================
     def get_blacklist_df(self, trailing_days: int | Iterable[int], prior_strength: float = 0) -> DuckDBPyRelation:
-        return self.black_list_df(self.df, trailing_days, prior_strength)
+        return self.black_list_df(self.txn_df, trailing_days, prior_strength)
 
     def get_sample_dim(self) -> DuckDBPyRelation:
         df = self.df  # read by sample_df.sql
@@ -159,7 +177,7 @@ class BlackListDataExtractionBase(ABC):
             create or replace temp table full_sample as
             select t.*, s.dimension
             from table_df as t
-            inner join sample_dim as s using (fraud_type, var_value, processed_on_date)
+            inner join sample_dim as s using (fraud_type, var_value, payment_date)
         """)
         full_df = duckdb.table("full_sample")
 
@@ -175,7 +193,8 @@ class BlackListDataExtractionBase(ABC):
             raise BlackListBaseError(f"fraud_type: {fraud_type} must be one of {self.fraud_type}")
 
         filtered = copy.copy(self)
-        filtered._df = self.df.filter(ColumnExpression("fraud_type") == ConstantExpression(fraud_type))
+        filtered._txn_df = self.txn_df.filter(ColumnExpression("fraud_type") == ConstantExpression(fraud_type))
+        filtered._df = None  # rebuilt from the filtered txn_df
         filtered._fraud_type = [fraud_type]
         return filtered
 
