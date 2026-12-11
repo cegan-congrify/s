@@ -19,7 +19,16 @@ ALL_HISTORY = date(1970, 1, 1)
 
 # one row per fraud_type, var_value, payment_date and dispute_date (the day the fraud became
 # known; NULL for non-fraud), with the payments made and how many were fraud
-REQUIRED_COLUMNS = ["fraud_type", "var_value", "payment_date", "dispute_date", "num_payments", "num_fraud"]
+REQUIRED_COLUMNS = [
+    "fraud_type", 
+    "var_value", 
+    "payment_date", 
+    "dispute_date", 
+    "num_payments", 
+    "num_fraud", 
+    "value_payments",
+    "value_fraud"
+    ]
 
 
 @dataclass(frozen=True)
