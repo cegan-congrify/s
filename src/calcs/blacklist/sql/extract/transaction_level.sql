@@ -42,6 +42,10 @@ with fraud_chargebacks as (
                 has({suspected_fraud_values:Array(String)}, ifNull({suspected_fraud_var:Identifier}, ''))
             ,   processed_on_utc)                                        as is_suspected_fraud
         ,   argMax(ifNull(status, '') = 'Approved', processed_on_utc)    as is_approved
+
+        -- payment_amount
+        ,   argMax(payment_amount_eur, processed_on_utc)                 as payment_amount_eur
+
     from harmonized_data.TRANSACTION_EVENTS_FINAL
     where event_type in ('Authorization','Purchase')
         and congrify_merchant_id = {merchant_id:String}
@@ -58,6 +62,9 @@ with fraud_chargebacks as (
         ,   bse.is_suspected_fraud
         ,   cb.payment_reference is not null            as is_chargeback_fraud
         ,   toDate32(cb.dispute_date_utc)               as chargeback_date      -- NULL if none so far
+    
+        ,   payment_amount_eur
+
     from latest as bse
     left join fraud_chargebacks as cb
         on bse.original_payment_id = cb.payment_reference
@@ -78,6 +85,9 @@ with fraud_chargebacks as (
         -- a chargeback is known when it's disputed; a decline is known the day of the payment
         ,   if(fraud_type = 'Chargeback Fraud', chargeback_date,
                if(is_fraud, payment_date, NULL))        as dispute_date
+        
+        ,   payment_amount_eur
+
     from flags
     array join ['Lost-Stolen Fraud', 'Suspected Fraud', 'Chargeback Fraud'] as fraud_type
 
@@ -87,8 +97,10 @@ select  fraud_type
     ,   var_value
     ,   payment_date
     ,   dispute_date
-    ,   countIf(is_fraud or is_approved)    as num_payments
-    ,   countIf(is_fraud)                   as num_fraud
+    ,   countIf(is_fraud or is_approved)                    as num_payments
+    ,   countIf(is_fraud)                                   as num_fraud
+    ,   sumIf(payment_amount_eur, is_fraud or is_approved)  as value_payments
+    ,   sumIf(payment_amount_eur, is_fraud)                 as value_fraud
 from typed
 where (is_fraud or is_approved)
     and payment_date < today()

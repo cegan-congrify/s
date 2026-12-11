@@ -46,6 +46,7 @@ with payer as (
     select  bse.original_payment_id
         ,   dim.var_value                                                as var_value
         ,   max(processed_on_utc)                                        as latest_processed_on_utc
+        ,   argMax(bse.payment_amount_eur, processed_on_utc)             as payment_amount_eur
         ,   argMax(
                 has({lost_stolen_fraud_values:Array(String)}, ifNull({lost_stolen_fraud_var:Identifier}, ''))
             ,   processed_on_utc)                                        as is_lost_stolen_fraud
@@ -68,6 +69,7 @@ with payer as (
 
     select  bse.var_value
         ,   toDate32(bse.latest_processed_on_utc)       as payment_date
+        ,   bse.payment_amount_eur
         ,   bse.is_approved
         ,   bse.is_lost_stolen_fraud
         ,   bse.is_suspected_fraud
@@ -84,6 +86,7 @@ with payer as (
     select  fraud_type
         ,   var_value
         ,   payment_date
+        ,   payment_amount_eur
         ,   is_approved
         ,   multiIf(
                 fraud_type = 'Chargeback Fraud',  is_chargeback_fraud,
@@ -104,6 +107,8 @@ select  fraud_type
     ,   dispute_date
     ,   countIf(is_fraud or is_approved)    as num_payments
     ,   countIf(is_fraud)                   as num_fraud
+    ,   sumIf(payment_amount_eur, is_fraud or is_approved)  as value_payments
+    ,   sumIf(payment_amount_eur, is_fraud)                 as value_fraud
 from typed
 where (is_fraud or is_approved)
     and payment_date < today()
