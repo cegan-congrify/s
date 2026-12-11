@@ -16,7 +16,7 @@
 with payer as (
 
     select	reference as payment_reference
-        ,	argMax(name, ingested_on_utc) as congrify_payer_id 
+        ,	argMax({var_name:Identifier}, ingested_on_utc) as var_value 
     from harmonized_data.PAYER_IDENTIFIER
     where payment_reference is not null
         and congrify_merchant_id = {merchant_id:String}
@@ -44,7 +44,7 @@ with payer as (
     -- Every column is taken at the latest event, so dropping events before {since} keeps
     -- exactly the payments whose latest event is on or after it, unchanged.
     select  bse.original_payment_id
-        ,   dim.congrify_payer_id                                        as var_value
+        ,   dim.var_value                                                as var_value
         ,   max(processed_on_utc)                                        as latest_processed_on_utc
         ,   argMax(
                 has({lost_stolen_fraud_values:Array(String)}, ifNull({lost_stolen_fraud_var:Identifier}, ''))

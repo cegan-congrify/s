@@ -24,37 +24,28 @@ REQUIRED_COLUMNS = ["fraud_type", "var_value", "payment_date", "dispute_date", "
 
 @dataclass(frozen=True)
 class Extractor:
-    """One variable's extract: a ClickHouse script taking {merchant_id:String} and {since:Date32}."""
+    var_name: str
+    sql_file: str
 
-    var_name: str       # stored in the spec, so a saved model finds its script again
-    sql_file: str       # relative to sql/
-
-    def extract(self, merchant_id: str, since: date | None = None, client=None) -> pa.Table:
-        """since: only payments made on or after this date (default: all history). The daily
-        scoring run only needs the last lookback_days, so it passes since to keep the query small."""
+    def extract(self, merchant_id, since=None, client=None) -> pa.Table:
         client = client or get_clickhouse_client()
-        tbl = client.query_arrow(
-            read_sql(self.sql_file),
-            parameters={
-                "merchant_id": merchant_id,
-                "since": since or ALL_HISTORY,
-                **Config.fraud_parameters(),   # a script uses the ones it needs
-            }
-        )
-
+        tbl = client.query_arrow(read_sql(self.sql_file), parameters={
+            "var_name": self.var_name,
+            "merchant_id": merchant_id,
+            "since": since or ALL_HISTORY,
+            **Config.fraud_parameters(),
+        })
         missing = [c for c in REQUIRED_COLUMNS if c not in tbl.column_names]
         if missing:
             raise ValueError(f"{self.sql_file} must return {REQUIRED_COLUMNS}; missing {missing}")
         return tbl.select(REQUIRED_COLUMNS)
 
 
-EXTRACTORS: dict[str, Extractor] = {e.var_name: e for e in [
-    Extractor("bin", "extract/bin.sql"),
-    Extractor("payer_id", "extract/payer_id.sql")
-]}
+@dataclass(frozen=True)
+class ExtractorCustomerLevel(Extractor):
+    sql_file: str = "extract/customer_level.sql"
 
 
-def get_extractor(var_name: str) -> Extractor:
-    if var_name not in EXTRACTORS:
-        raise ValueError(f"no extract for var_name {var_name!r}; available: {sorted(EXTRACTORS)}")
-    return EXTRACTORS[var_name]
+@dataclass(frozen=True)
+class ExtractorTransactionLevel(Extractor):
+    sql_file: str = "extract/transaction_level.sql"

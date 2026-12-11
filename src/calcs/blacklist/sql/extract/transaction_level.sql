@@ -1,4 +1,3 @@
--- ClickHouse query: the extract for var_name "bin" (see EXTRACTORS in extract.py).
 -- Parameters (bound by ClickHouse):
 --   {merchant_id:String}   the merchant
 --   {since:Date32}         only payments made on or after this date
@@ -34,7 +33,7 @@ with fraud_chargebacks as (
     -- Every column is taken at the latest event, so dropping events before {since} keeps
     -- exactly the payments whose latest event is on or after it, unchanged.
     select  original_payment_id
-        ,   argMax(tuple(bin), processed_on_utc).1                        as var_value
+        ,   argMax(tuple({var_name:Identifier}), processed_on_utc).1     as var_value
         ,   max(processed_on_utc)                                        as latest_processed_on_utc
         ,   argMax(
                 has({lost_stolen_fraud_values:Array(String)}, ifNull({lost_stolen_fraud_var:Identifier}, ''))

@@ -7,7 +7,7 @@ from typing import ClassVar, Iterable
 import duckdb
 from duckdb import ColumnExpression, ConstantExpression, DuckDBPyRelation
 
-from calcs.blacklist.extract import get_extractor
+from calcs.blacklist.extract import Extractor, ExtractorCustomerLevel, ExtractorTransactionLevel
 from calcs.blacklist.sql_runner import materialize, run_query, run_sql
 
 
@@ -34,12 +34,34 @@ class BlacklistData:
     SAMPLES: ClassVar[tuple[str, ...]] = ("Train", "Validation", "Out-of-Time")
 
     @classmethod
-    def from_merchant(cls, merchant_id: str, var_name: str, since: date | None = None,
+    def _construct(cls, extractor: Extractor, merchant_id: str, var_name: str, since: date | None = None,
                       client=None) -> "BlacklistData":
         """Runs the ClickHouse extract. since: only payments on or after this date."""
-        extractor = get_extractor(var_name)
+        extractor = extractor(var_name)
         tbl = extractor.extract(merchant_id, since, client)
         return cls(duckdb.from_arrow(tbl), merchant_id, var_name)
+
+    @classmethod
+    def customer_level(cls, merchant_id: str, var_name: str, since: date | None = None,
+                      client=None) -> "BlacklistData":
+        return cls._construct(
+            ExtractorCustomerLevel,
+            merchant_id, 
+            var_name, 
+            since,
+            client
+        )
+
+    @classmethod
+    def transaction_level(cls, merchant_id: str, var_name: str, since: date | None = None,
+                      client=None) -> "BlacklistData":
+        return cls._construct(
+            ExtractorTransactionLevel,
+            merchant_id, 
+            var_name, 
+            since,
+            client
+        )
 
     #========================================
     # Views of the extract
