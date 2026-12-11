@@ -16,6 +16,11 @@
 -- block_score: the running max of var_shrunk_fraud_rate up to and including this row. Blocks are
 -- one-way, so a var_value is blocked on a day for threshold t exactly when block_score >= t.
 --
+-- Everything is in the target's units: target_payments / target_fraud are payment counts or EUR
+-- (see BlacklistData.TARGETS), and so are the trailing sums below. $prior_strength is in
+-- pseudo-payments (estimate_prior.sql runs on counts); it's turned into target units at the
+-- merchant's average target per payment, which is exactly 1 for the "number" target.
+--
 -- Rows: each var_value gets rows only on the days its score can rise. payment_date on a row is
 -- the day it's scored for, which isn't always a day with payments (num_payments = 0 then):
 --   * payment days        (they carry the payments and frauds)
@@ -34,8 +39,9 @@ with lookbacks as (
         ,   var_value
         ,   payment_date::date  as payment_date
         ,   dispute_date::date  as dispute_date
-        ,   num_payments
-        ,   num_fraud
+        ,   num_payments                    -- only to put the prior in target units
+        ,   coalesce(target_payments, 0)    as target_payments
+        ,   coalesce(target_fraud, 0)       as target_fraud
     from txn_df
     where var_value is not null
 
@@ -44,14 +50,15 @@ with lookbacks as (
     select  fraud_type
         ,   var_value
         ,   payment_date
-        ,   sum(num_payments)   as num_payments
-        ,   sum(num_fraud)      as num_fraud
+        ,   sum(num_payments)       as num_payments
+        ,   sum(target_payments)    as target_payments
+        ,   sum(target_fraud)       as target_fraud
     from (
-        select fraud_type, var_value, payment_date, num_payments, num_fraud from txn
+        select fraud_type, var_value, payment_date, num_payments, target_payments, target_fraud from txn
             union all
-        select fraud_type, var_value, payment_date + 1, 0, 0 from txn
+        select fraud_type, var_value, payment_date + 1, 0, 0, 0 from txn
             union all
-        select fraud_type, var_value, dispute_date + 1, 0, 0 from txn where dispute_date is not null
+        select fraud_type, var_value, dispute_date + 1, 0, 0, 0 from txn where dispute_date is not null
     )
     where payment_date <= (select max(payment_date) from txn)
     group by 1, 2, 3
@@ -65,9 +72,9 @@ with lookbacks as (
 ) , frauds as (
 
     -- the few rows with fraud, joined on their dispute date below
-    select fraud_type, var_value, payment_date, dispute_date, num_fraud
+    select fraud_type, var_value, payment_date, dispute_date, target_fraud
     from txn
-    where num_fraud > 0
+    where target_fraud > 0
 
 ) , var_known_fraud as (
 
@@ -75,7 +82,7 @@ with lookbacks as (
         ,   g.var_value
         ,   g.payment_date
         ,   g.trailing_days
-        ,   sum(f.num_fraud)    as known_fraud
+        ,   sum(f.target_fraud)     as known_fraud
     from grid as g
     inner join frauds as f
         on  f.fraud_type = g.fraud_type
@@ -91,7 +98,8 @@ with lookbacks as (
     select  fraud_type
         ,   payment_date
         ,   trailing_days
-        ,   sum(num_payments)   as num_payments
+        ,   sum(num_payments)       as num_payments
+        ,   sum(target_payments)    as target_payments
     from grid
     group by 1, 2, 3
 
@@ -100,7 +108,7 @@ with lookbacks as (
     select  m.fraud_type
         ,   m.payment_date
         ,   m.trailing_days
-        ,   sum(f.num_fraud)    as all_trailing_fraud
+        ,   sum(f.target_fraud)     as all_trailing_fraud
     from merchant_days as m
     inner join frauds as f
         on  f.fraud_type = m.fraud_type
@@ -114,8 +122,11 @@ with lookbacks as (
     select  m.fraud_type
         ,   m.payment_date
         ,   m.trailing_days
-        ,   sum(m.num_payments) over all_trail          as all_trailing_payments
+        ,   sum(m.num_payments) over all_trail          as all_trailing_num_payments
+        ,   sum(m.target_payments) over all_trail       as all_trailing_payments
         ,   coalesce(k.all_trailing_fraud, 0)           as all_trailing_fraud
+        -- the prior's pseudo-payments in target units (1 per payment for "number")
+        ,   $prior_strength * coalesce(all_trailing_payments / nullif(all_trailing_num_payments, 0), 0) as prior
     from merchant_days as m
     left join merchant_known_fraud as k using (fraud_type, payment_date, trailing_days)
     window all_trail as (
@@ -130,11 +141,11 @@ with lookbacks as (
         ,   g.var_value
         ,   g.payment_date
         ,   g.trailing_days
-        ,   g.num_payments
-        ,   g.num_fraud
+        ,   g.target_payments
+        ,   g.target_fraud
 
         -- trailing: the trailing_days days before this date, up to yesterday (excludes this date)
-        ,   coalesce(sum(g.num_payments) over var_trail, 0)    as var_trailing_payments
+        ,   coalesce(sum(g.target_payments) over var_trail, 0) as var_trailing_payments
         ,   m.all_trailing_payments
         ,   coalesce(k.known_fraud, 0)                          as var_trailing_fraud
         ,   m.all_trailing_fraud
@@ -142,8 +153,8 @@ with lookbacks as (
         ,   case when coalesce(m.all_trailing_payments, 0) = 0 then 0
                  else m.all_trailing_fraud / m.all_trailing_payments end                                as all_trailing_fraud_rate
 
-        ,   (var_trailing_fraud + $prior_strength * all_trailing_fraud_rate)
-                / nullif(var_trailing_payments + $prior_strength, 0)   as var_shrunk_fraud_rate
+        ,   (var_trailing_fraud + m.prior * all_trailing_fraud_rate)
+                / nullif(var_trailing_payments + m.prior, 0)   as var_shrunk_fraud_rate
 
     from grid as g
     left join var_known_fraud as k using (fraud_type, var_value, payment_date, trailing_days)

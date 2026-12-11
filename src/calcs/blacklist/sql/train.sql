@@ -1,5 +1,6 @@
 -- DuckDB query, run against `table_df`: payment-day rows of lookback_calcs.sql for one sample
--- (Train / Validation / Out-of-Time), with num_payments, num_fraud and block_score.
+-- (Train / Validation / Out-of-Time), with target_payments, target_fraud and block_score.
+-- Weighted by the target: payment counts, or EUR (fraud EUR prevented vs approved EUR lost).
 --
 -- Threshold-free curve of the one-way blacklist at payment level. A payment is blocked at
 -- threshold t when its var_value's block_score (running max of the shrunk rate) is >= t, so
@@ -14,8 +15,8 @@ with by_score as (
     select  fraud_type
         ,   trailing_days
         ,   block_score
-        ,   sum(num_fraud)                  as num_fraud
-        ,   sum(num_payments - num_fraud)   as num_good
+        ,   sum(target_fraud)                       as num_fraud
+        ,   sum(target_payments - target_fraud)     as num_good
     from table_df
     group by 1, 2, 3
 

@@ -125,12 +125,12 @@ class BlackListModel:
     def blacklist_time_series_fraud_rate(self, fraud_rate_threshold: float) -> BlackListTimeSeries:
         table_df = BlackListModel._apply_bl_fraud_rate(self.base_data, fraud_rate_threshold)
         out_df = BlackListModel._agg_blacklist_df(table_df, "payment_date")
-        return BlackListTimeSeries(out_df)
+        return self._result(BlackListTimeSeries, out_df)
 
     def blacklist_time_series_fraud_score(self, fraud_score_threshold: float) -> BlackListTimeSeries:
         table_df = BlackListModel._apply_bl_fraud_score(self.base_data, fraud_score_threshold)
         out_df = BlackListModel._agg_blacklist_df(table_df, "payment_date")
-        return BlackListTimeSeries(out_df)
+        return self._result(BlackListTimeSeries, out_df)
 
     def fraud_rate_threshold_stress(self, fraud_rate_thresholds: list[float] = None) -> BlacklistFraudRateThresholdStress:
         if fraud_rate_thresholds is None:
@@ -139,7 +139,7 @@ class BlackListModel:
         table_df = BlackListModel._apply_bl_fraud_rate(self.base_data, fraud_rate_thresholds)
         agg_df = BlackListModel._agg_blacklist_df(table_df, "fraud_rate_threshold")
 
-        return BlacklistFraudRateThresholdStress(agg_df)
+        return self._result(BlacklistFraudRateThresholdStress, agg_df)
 
     def fraud_score_threshold_stress(self, fraud_score_threshold: list[float] = None) -> BlacklistFraudScoreThresholdStress:
         if fraud_score_threshold is None:
@@ -148,7 +148,13 @@ class BlackListModel:
         table_df = BlackListModel._apply_bl_fraud_score(self.base_data, fraud_score_threshold)
         agg_df = BlackListModel._agg_blacklist_df(table_df, "fraud_score_threshold")
 
-        return BlacklistFraudScoreThresholdStress(agg_df)
+        return self._result(BlacklistFraudScoreThresholdStress, agg_df)
+
+    def _result(self, cls, df: pd.DataFrame):
+        """Wraps df in a results class that remembers the model's target (its plot's default)."""
+        out = cls(df)
+        out.attrs["target"] = self.spec.target
+        return out
 
     #========================================
     # Live Scores
@@ -171,12 +177,18 @@ class BlackListModel:
         lb = self.spec.lookback_days
         df = df[["var_value", "as_of_date", "var_trailing_payments", "var_trailing_fraud", "var_trailing_fraud_rate", "fraud_score"]]
         df["fraud_score"] = np.round(df["fraud_score"])
+
+        # in the target's units
+        payments, fraud, rate = {
+            "number": ("Number of Payments", "Number of Fraudulent Transactions", "Fraud Rate"),
+            "value":  ("Payment Value (EUR)", "Fraud Value (EUR)", "Fraud Value Rate"),
+        }[self.spec.target]
         df = df.rename(columns={
             "var_value": self.data.var_name,
             "as_of_date": "Score Date",
-            "var_trailing_payments": f"Number of Payments last {lb} days",
-            "var_trailing_fraud": f"Number of Fraudulent Transactions last {lb} days",
-            "var_trailing_fraud_rate": f"Fraud Rate last {lb} days",
+            "var_trailing_payments": f"{payments} last {lb} days",
+            "var_trailing_fraud": f"{fraud} last {lb} days",
+            "var_trailing_fraud_rate": f"{rate} last {lb} days",
             "fraud_score": "Fraud Score",
         })
         return df.sort_values(by=["Fraud Score"])

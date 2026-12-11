@@ -34,13 +34,14 @@ select  f.*
     ,   b.blocked_from
     ,   coalesce(f.payment_date >= b.blocked_from, false)              as is_blocked
     
-    ,   case when is_blocked then 0 else f.num_payments   end               as num_payments_post_block
-    ,   case when is_blocked then 0 else f.num_fraud end                    as num_fraud_post_block
-    ,   num_payments_post_block - num_fraud_post_block                      as num_approved_payments_post_block
+    -- in the target's units (payment counts or EUR)
+    ,   case when is_blocked then 0 else f.target_payments end              as payments_post_block
+    ,   case when is_blocked then 0 else f.target_fraud end                 as fraud_post_block
+    ,   payments_post_block - fraud_post_block                              as approved_payments_post_block
 
-    ,   num_fraud - num_fraud_post_block                                    as num_fraud_prevented
-    ,   num_payments - num_payments_post_block                              as num_payments_prevented
-    ,   num_payments_prevented - num_fraud_prevented                        as num_approved_payments_prevented
+    ,   f.target_fraud - fraud_post_block                                   as fraud_prevented
+    ,   f.target_payments - payments_post_block                             as payments_prevented
+    ,   payments_prevented - fraud_prevented                                as approved_payments_prevented
 
 from flagged as f
 left join blocks as b using (var_value, trailing_days, fraud_rate_threshold)

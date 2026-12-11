@@ -2,6 +2,8 @@ import pandas as pd
 import plotly.graph_objects as go
 from plotly.subplots import make_subplots
 
+from calcs.blacklist.results.target_columns import labels_for
+
 
 class BlackListTimeSeries(pd.DataFrame):
     """
@@ -13,6 +15,7 @@ class BlackListTimeSeries(pd.DataFrame):
         return BlackListTimeSeries
 
     def plot(self) -> go.Figure:
+        c = labels_for(self)    # counts or EUR, by the model's target
 
         # one subplot with a second y-axis on the right for the counts
         fig = make_subplots(specs=[[{"secondary_y": True}]])
@@ -35,21 +38,21 @@ class BlackListTimeSeries(pd.DataFrame):
         ))
         fig.add_trace(go.Bar(
             x=self["payment_date"],
-            y=self["num_fraud_prevented"],
-            name='Num Fraud Prevented',
+            y=self["fraud_prevented"],
+            name=f'{c["unit"]} Fraud Prevented',
             marker=dict(color='green'),
             opacity=0.5,
         ), secondary_y=True)
         fig.add_trace(go.Bar(
             x=self["payment_date"],
-            y=self["num_approved_payments_prevented"],
-            name='Num Approved Payments Prevented',
+            y=self["approved_payments_prevented"],
+            name=f'{c["unit"]} Approved Payments Prevented',
             marker=dict(color='orange'),
             opacity=0.5,
         ), secondary_y=True)
 
         fig.update_yaxes(title_text="Hard fraud rate", tickformat=".2%", secondary_y=False)
-        fig.update_yaxes(title_text="Count prevented", showgrid=False, secondary_y=True)
+        fig.update_yaxes(title_text=c["axis"], showgrid=False, secondary_y=True)
         fig.update_layout(barmode="group", hovermode="x unified")
 
         return fig
