@@ -30,6 +30,8 @@ class BlackListModel:
                 f"data is for {data.merchant_id} / {data.var_name}, "
                 f"spec is for {spec.merchant_id} / {spec.var_name}"
             )
+        if data.target != spec.target:
+            data = data.with_target(spec.target)    # score on what the spec was trained on
         self.spec = spec
         self.scorer = spec.scorer
         self.data = data if data.fraud_types == [spec.fraud_type] else data.for_fraud_type(spec.fraud_type)
@@ -45,7 +47,7 @@ class BlackListModel:
         as_of = as_of or date.today()
         data = BlacklistData.from_merchant(spec.merchant_id, spec.var_name,
                                            since=as_of - timedelta(days=spec.lookback_days), client=client)
-        return cls(spec, data)
+        return cls(spec, data)      # __init__ switches data to spec.target
 
     #========================================
     # Updater methods

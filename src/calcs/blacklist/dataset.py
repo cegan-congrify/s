@@ -31,6 +31,7 @@ class BlacklistData:
     txn: DuckDBPyRelation
     merchant_id: str
     var_name: str
+    target: str = "number"
 
     N_FOLDS: ClassVar[int] = 5
     SAMPLES: ClassVar[tuple[str, ...]] = ("Train", "Validation", "Out-of-Time")
@@ -46,7 +47,7 @@ class BlacklistData:
         target: "number" (payment counts, the default) or "value" (EUR amounts)."""
         extractor = extractor(var_name)
         tbl = cls.create_target(extractor.extract(merchant_id, since, client), target)
-        return cls(duckdb.from_arrow(tbl), merchant_id, var_name)
+        return cls(duckdb.from_arrow(tbl), merchant_id, var_name, target)
 
     @classmethod
     def customer_level(cls, merchant_id: str, var_name: str, since: date | None = None,
@@ -99,7 +100,7 @@ class BlacklistData:
             raise BlacklistDataError(f"fraud_type: {fraud_type} must be one of {self.fraud_types}")
 
         txn = self.txn.filter(ColumnExpression("fraud_type") == ConstantExpression(fraud_type))
-        return BlacklistData(txn, self.merchant_id, self.var_name)
+        return replace(self, txn=txn)       # keeps merchant_id, var_name and target
 
     #========================================
     # Target
@@ -121,7 +122,7 @@ class BlacklistData:
     def with_target(self, type: str) -> "BlacklistData":
         """A copy using target type ("number" or "value"); no new ClickHouse query."""
         tbl = self.create_target(self.txn.to_arrow_table(), type)
-        return replace(self, txn=duckdb.from_arrow(tbl))
+        return replace(self, txn=duckdb.from_arrow(tbl), target=type)
 
     def use_number_target(self) -> "BlacklistData":
         return self.with_target("number")

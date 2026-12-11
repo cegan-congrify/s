@@ -22,6 +22,7 @@ class BlackListSpec:
     neutral_rate: float         # the fraud rate that scores 50
     trained_on: date            # when training ran
     data_until: date            # the last payment date in the training data
+    target: str = "number"      # "number" or "value" (see BlacklistData.TARGETS); old specs: "number"
     train_auc: float | None = None
     validation_auc: float | None = None
     oot_auc: float | None = None

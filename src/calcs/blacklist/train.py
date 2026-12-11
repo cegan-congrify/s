@@ -92,6 +92,7 @@ def train_one(data: BlacklistData, fraud_type: str, lookbacks: list[int] = DAY_S
         neutral_rate=scorer.neutral_rate,
         trained_on=date.today(),
         data_until=data.last_date,
+        target=data.target,
         train_auc=scores[lb_days],
         validation_auc=validation_auc,
         oot_auc=oot_auc,
