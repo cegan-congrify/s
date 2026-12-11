@@ -1,4 +1,4 @@
--- DuckDB query, run against `txn_df` (BlacklistData.txn): one row per
+-- DuckDB query, run against `txn_df` (BlocklistData.txn): one row per
 -- fraud_type, var_value, payment_date and dispute_date (NULL for non-fraud).
 -- Every fraud_type is calculated independently: it's part of every partition and join below.
 -- Parameters: $trailing_days (int[]), $prior_strength (double)
@@ -17,7 +17,7 @@
 -- one-way, so a var_value is blocked on a day for threshold t exactly when block_score >= t.
 --
 -- Everything is in the target's units: target_payments / target_fraud are payment counts or EUR
--- (see BlacklistData.TARGETS), and so are the trailing sums below. $prior_strength is in
+-- (see BlocklistData.TARGETS), and so are the trailing sums below. $prior_strength is in
 -- pseudo-payments (estimate_prior.sql runs on counts); it's turned into target units at the
 -- merchant's average target per payment, which is exactly 1 for the "number" target.
 --

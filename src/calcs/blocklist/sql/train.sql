@@ -2,7 +2,7 @@
 -- (Train / Validation / Out-of-Time), with target_payments, target_fraud and block_score.
 -- Weighted by the target: payment counts, or EUR (fraud EUR prevented vs approved EUR lost).
 --
--- Threshold-free curve of the one-way blacklist at payment level. A payment is blocked at
+-- Threshold-free curve of the one-way blocklist at payment level. A payment is blocked at
 -- threshold t when its var_value's block_score (running max of the shrunk rate) is >= t, so
 -- sweeping t from high to low is the same as sorting payments by block_score descending.
 -- One point per distinct block_score:

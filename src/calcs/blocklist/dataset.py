@@ -9,19 +9,19 @@ from typing import ClassVar, Iterable
 import duckdb
 from duckdb import ColumnExpression, ConstantExpression, DuckDBPyRelation
 
-from calcs.blacklist.extract import Extractor, ExtractorCustomerLevel, ExtractorTransactionLevel
-from calcs.blacklist.sql_runner import materialize, run_query, run_sql
+from calcs.blocklist.extract import Extractor, ExtractorCustomerLevel, ExtractorTransactionLevel
+from calcs.blocklist.sql_runner import materialize, run_query, run_sql
 
 
 logger = logging.getLogger(__name__)
 
 
-class BlacklistDataError(ValueError):
+class BlocklistDataError(ValueError):
     pass
 
 
 @dataclass(frozen=True, eq=False)
-class BlacklistData:
+class BlocklistData:
     """One extract for one merchant and variable (e.g. BIN), and everything computed from it.
     Extract once with from_merchant and hand it down: nothing below re-queries ClickHouse.
 
@@ -42,7 +42,7 @@ class BlacklistData:
 
     @classmethod
     def _construct(cls, extractor: Extractor, merchant_id: str, var_name: str, since: date | None = None,
-                      client=None, target: str = "number") -> "BlacklistData":
+                      client=None, target: str = "number") -> "BlocklistData":
         """Runs the ClickHouse extract. since: only payments on or after this date.
         target: "number" (payment counts, the default) or "value" (EUR amounts)."""
         extractor = extractor(var_name)
@@ -51,7 +51,7 @@ class BlacklistData:
 
     @classmethod
     def customer_level(cls, merchant_id: str, var_name: str, since: date | None = None,
-                      client=None) -> "BlacklistData":
+                      client=None) -> "BlocklistData":
         return cls._construct(
             ExtractorCustomerLevel,
             merchant_id, 
@@ -62,7 +62,7 @@ class BlacklistData:
 
     @classmethod
     def transaction_level(cls, merchant_id: str, var_name: str, since: date | None = None,
-                      client=None) -> "BlacklistData":
+                      client=None) -> "BlocklistData":
         return cls._construct(
             ExtractorTransactionLevel,
             merchant_id, 
@@ -94,10 +94,10 @@ class BlacklistData:
             "fraud_type, var_value, payment_date::date",
         )
 
-    def for_fraud_type(self, fraud_type: str) -> "BlacklistData":
+    def for_fraud_type(self, fraud_type: str) -> "BlocklistData":
         """A copy holding only fraud_type's rows (no new ClickHouse query)."""
         if fraud_type not in self.fraud_types:
-            raise BlacklistDataError(f"fraud_type: {fraud_type} must be one of {self.fraud_types}")
+            raise BlocklistDataError(f"fraud_type: {fraud_type} must be one of {self.fraud_types}")
 
         txn = self.txn.filter(ColumnExpression("fraud_type") == ConstantExpression(fraud_type))
         return replace(self, txn=txn)       # keeps merchant_id, var_name and target
@@ -111,7 +111,7 @@ class BlacklistData:
         amounts ("value"), so everything downstream can read one pair of columns. Replaces
         them if they're already there. The copies share memory with the originals."""
         if type not in cls.TARGETS:
-            raise BlacklistDataError(f"type must be one of {list(cls.TARGETS)}, got {type!r}")
+            raise BlocklistDataError(f"type must be one of {list(cls.TARGETS)}, got {type!r}")
 
         payments, fraud = cls.TARGETS[type]
         tbl = tbl.drop_columns([c for c in ("target_payments", "target_fraud") if c in tbl.column_names])
@@ -119,15 +119,15 @@ class BlacklistData:
                 .append_column("target_payments", tbl[payments])
                 .append_column("target_fraud",    tbl[fraud]))
 
-    def with_target(self, type: str) -> "BlacklistData":
+    def with_target(self, type: str) -> "BlocklistData":
         """A copy using target type ("number" or "value"); no new ClickHouse query."""
         tbl = self.create_target(self.txn.to_arrow_table(), type)
         return replace(self, txn=duckdb.from_arrow(tbl), target=type)
 
-    def use_number_target(self) -> "BlacklistData":
+    def use_number_target(self) -> "BlocklistData":
         return self.with_target("number")
 
-    def use_value_target(self) -> "BlacklistData":
+    def use_value_target(self) -> "BlocklistData":
         return self.with_target("value")
 
     #========================================

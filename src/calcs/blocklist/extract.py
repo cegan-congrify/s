@@ -9,7 +9,7 @@ from datetime import date
 
 import pyarrow as pa
 
-from calcs.blacklist.sql_runner import read_sql
+from calcs.blocklist.sql_runner import read_sql
 from utils.clickhouse import get_clickhouse_client
 from config import Config
 
@@ -37,7 +37,7 @@ class Extractor:
     sql_file: str
 
     def extract(self, merchant_id, since=None, client=None) -> pa.Table:
-        from calcs.blacklist.dataset import BlacklistData
+        from calcs.blocklist.dataset import BlocklistData
 
         client = client or get_clickhouse_client()
         tbl = client.query_arrow(read_sql(self.sql_file), parameters={
@@ -51,7 +51,7 @@ class Extractor:
             raise ValueError(f"{self.sql_file} must return {REQUIRED_COLUMNS}; missing {missing}")
         
         #create target
-        tbl = BlacklistData.create_target(tbl, "number")
+        tbl = BlocklistData.create_target(tbl, "number")
         
         return tbl.select(REQUIRED_COLUMNS)
 

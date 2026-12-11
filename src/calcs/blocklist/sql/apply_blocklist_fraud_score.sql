@@ -1,4 +1,4 @@
--- DuckDB query, run against `black_list_df` (BlackListModel.base_data, with fraud_score).
+-- DuckDB query, run against `block_list_df` (BlockListModel.base_data, with fraud_score).
 -- Parameters: $fraud_score_thresholds (double[])
 
 with thresholds as (
@@ -14,7 +14,7 @@ with thresholds as (
                 fraud_score < t.fraud_score_threshold
             ,   false
             ) as breached
-    from black_list_df as bl
+    from block_list_df as bl
     cross join thresholds as t
 
 ) , blocks as (

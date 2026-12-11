@@ -1,4 +1,4 @@
--- DuckDB query, run against `df` (BlacklistData.daily: one row per fraud_type, var_value and payment day).
+-- DuckDB query, run against `df` (BlocklistData.daily: one row per fraud_type, var_value and payment day).
 -- Assigns each BIN to one of $n_folds folds, stratified by fraud rate and number of payments.
 -- Parameters: $n_folds (int)
 -- Fixed here: 4 volume bands, 4 fraud-rate bands, seed '0' (change the seed for a different random split).

@@ -1,6 +1,6 @@
--- DuckDB query, run against `table_df` (the output of apply_blacklist_fraud_rate.sql or
--- apply_blacklist_fraud_score.sql).
--- Sums the blacklist results by {groupby_cols} and calculates the fraud rates, in the target's
+-- DuckDB query, run against `table_df` (the output of apply_blocklist_fraud_rate.sql or
+-- apply_blocklist_fraud_score.sql).
+-- Sums the blocklist results by {groupby_cols} and calculates the fraud rates, in the target's
 -- units (payment counts or EUR).
 -- {groupby_cols} is filled in from Python with str.format: one or more column names,
 -- comma separated (e.g. payment_date, or trailing_days, fraud_rate_threshold).

@@ -1,14 +1,14 @@
-"""Picks each fraud_type's lookback and prior, and records them in a BlackListSpec."""
+"""Picks each fraud_type's lookback and prior, and records them in a BlockListSpec."""
 import logging
 from datetime import date
 
 from duckdb import ColumnExpression, ConstantExpression, DuckDBPyRelation
 
-from calcs.blacklist.dataset import BlacklistData
-from calcs.blacklist.model import BlackListModel, BlackListModels
-from calcs.blacklist.scoring import Scorer
-from calcs.blacklist.spec import BlackListSpec
-from calcs.blacklist.sql_runner import run_sql
+from calcs.blocklist.dataset import BlocklistData
+from calcs.blocklist.model import BlockListModel, BlockListModels
+from calcs.blocklist.scoring import Scorer
+from calcs.blocklist.spec import BlockListSpec
+from calcs.blocklist.sql_runner import run_sql
 
 
 logger = logging.getLogger(__name__)
@@ -20,13 +20,13 @@ DAY_STRESS = [3, 5, 7, 10, 14, 21, 28, 30, 45, 60, 90]
 # Curve and AUC
 #========================================
 def curve_points(table_df: DuckDBPyRelation) -> DuckDBPyRelation:
-    """The one-way blacklist's curve points: one per distinct block_score (see train.sql)."""
+    """The one-way blocklist's curve points: one per distinct block_score (see train.sql)."""
     return run_sql("train.sql", table_df=table_df)
 
 
 def curve_area(table_df: DuckDBPyRelation) -> dict[str, dict[int, float]]:
     """Area under the payment-level fraud-prevented (y) vs approvals-lost (x) curve of the
-    one-way blacklist (see train.sql), per fraud_type and trailing_days, by the trapezoid rule
+    one-way blocklist (see train.sql), per fraud_type and trailing_days, by the trapezoid rule
     from (0, 0). Covers every threshold, so it doesn't depend on picking one.
     Returns {fraud_type: {trailing_days: auc}}."""
     out: dict[str, dict[int, float]] = {}
@@ -47,7 +47,7 @@ def sample_auc(sample: DuckDBPyRelation, fraud_type: str, days: int) -> float | 
 #========================================
 # Training
 #========================================
-def train_one(data: BlacklistData, fraud_type: str, lookbacks: list[int] = DAY_STRESS) -> BlackListModel | None:
+def train_one(data: BlocklistData, fraud_type: str, lookbacks: list[int] = DAY_STRESS) -> BlockListModel | None:
     """Picks the best lookback for one fraud_type. Returns None if it can't be trained
     (no prior, no valid AUC, or no fraud in the Out-of-Time sample to set the score's scale)."""
     data = data.for_fraud_type(fraud_type)
@@ -83,7 +83,7 @@ def train_one(data: BlacklistData, fraud_type: str, lookbacks: list[int] = DAY_S
         logger.warning("[%s] can't set the score's scale from the Out-of-Time sample (%s), skipping", fraud_type, e)
         return None
 
-    spec = BlackListSpec(
+    spec = BlockListSpec(
         merchant_id=data.merchant_id,
         var_name=data.var_name,
         fraud_type=fraud_type,
@@ -97,10 +97,10 @@ def train_one(data: BlacklistData, fraud_type: str, lookbacks: list[int] = DAY_S
         validation_auc=validation_auc,
         oot_auc=oot_auc,
     )
-    return BlackListModel(spec, data)
+    return BlockListModel(spec, data)
 
 
-def train(data: BlacklistData, lookbacks: list[int] = DAY_STRESS) -> dict[str, BlackListModel]:
+def train(data: BlocklistData, lookbacks: list[int] = DAY_STRESS) -> dict[str, BlockListModel]:
     """Trains every fraud_type separately, on the one extract. Fraud types that can't be
     trained are left out. Save the result with save_specs([m.spec for m in models.values()], path)."""
     logger.info("Training lookback over trailing_days=%s", lookbacks)
@@ -111,4 +111,4 @@ def train(data: BlacklistData, lookbacks: list[int] = DAY_STRESS) -> dict[str, B
         if model is not None:
             models[fraud_type] = model
 
-    return BlackListModels(models)
+    return BlockListModels(models)

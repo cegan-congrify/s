@@ -2,17 +2,17 @@ import pandas as pd
 import plotly.graph_objects as go
 from plotly.subplots import make_subplots
 
-from calcs.blacklist.results.target_columns import labels_for
+from calcs.blocklist.results.target_columns import labels_for
 
 
-class BlackListTimeSeries(pd.DataFrame):
+class BlockListTimeSeries(pd.DataFrame):
     """
-    A subclass of pandas DataFrame that represents a time series of blacklist data.
+    A subclass of pandas DataFrame that represents a time series of blocklist data.
     """
 
     @property
     def _constructor(self):
-        return BlackListTimeSeries
+        return BlockListTimeSeries
 
     def plot(self) -> go.Figure:
         c = labels_for(self)    # counts or EUR, by the model's target

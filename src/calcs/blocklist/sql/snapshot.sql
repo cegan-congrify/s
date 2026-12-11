@@ -1,4 +1,4 @@
--- DuckDB query, run against `txn_df` (BlacklistData.txn): one row per fraud_type, var_value,
+-- DuckDB query, run against `txn_df` (BlocklistData.txn): one row per fraud_type, var_value,
 -- payment_date and dispute_date (NULL for non-fraud).
 -- Parameters: $as_of (date), $lookback_days (int), $prior_strength (double)
 --
