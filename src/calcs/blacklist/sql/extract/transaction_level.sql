@@ -44,7 +44,17 @@ with fraud_chargebacks as (
         ,   argMax(ifNull(status, '') = 'Approved', processed_on_utc)    as is_approved
 
         -- payment_amount
-        ,   argMax(payment_amount_eur, processed_on_utc)                 as payment_amount_eur
+        ,	argMax(
+                currency_exchange(
+                    payment_amount, 
+                    processing_currency, 
+                    'EUR', 
+                    processed_on_date_utc, 
+                    yesterday()
+                ),
+                processed_on_utc
+            ) 
+            as payment_amount_eur
 
     from harmonized_data.TRANSACTION_EVENTS_FINAL
     where event_type in ('Authorization','Purchase')

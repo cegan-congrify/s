@@ -46,7 +46,7 @@ with payer as (
     select  bse.original_payment_id
         ,   dim.var_value                                                as var_value
         ,   max(processed_on_utc)                                        as latest_processed_on_utc
-        ,   argMax(bse.payment_amount_eur, processed_on_utc)             as payment_amount_eur
+
         ,   argMax(
                 has({lost_stolen_fraud_values:Array(String)}, ifNull({lost_stolen_fraud_var:Identifier}, ''))
             ,   processed_on_utc)                                        as is_lost_stolen_fraud
@@ -54,6 +54,19 @@ with payer as (
                 has({suspected_fraud_values:Array(String)}, ifNull({suspected_fraud_var:Identifier}, ''))
             ,   processed_on_utc)                                        as is_suspected_fraud
         ,   argMax(ifNull(status, '') = 'Approved', processed_on_utc)    as is_approved
+
+        ,	argMax(
+                currency_exchange(
+                    payment_amount, 
+                    processing_currency, 
+                    'EUR', 
+                    processed_on_date_utc, 
+                    yesterday()
+                ),
+                processed_on_utc
+            ) 
+            as payment_amount_eur
+
     from harmonized_data.TRANSACTION_EVENTS_FINAL as bse
 
     inner join payer as dim

@@ -37,6 +37,8 @@ class Extractor:
     sql_file: str
 
     def extract(self, merchant_id, since=None, client=None) -> pa.Table:
+        from calcs.blacklist.dataset import BlacklistData
+
         client = client or get_clickhouse_client()
         tbl = client.query_arrow(read_sql(self.sql_file), parameters={
             "var_name": self.var_name,
@@ -47,6 +49,10 @@ class Extractor:
         missing = [c for c in REQUIRED_COLUMNS if c not in tbl.column_names]
         if missing:
             raise ValueError(f"{self.sql_file} must return {REQUIRED_COLUMNS}; missing {missing}")
+        
+        #create target
+        tbl = BlacklistData.create_target(tbl, "number")
+        
         return tbl.select(REQUIRED_COLUMNS)
 
 
