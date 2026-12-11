@@ -56,13 +56,13 @@ with payer as (
         ,   argMax(ifNull(status, '') = 'Approved', processed_on_utc)    as is_approved
 
         ,	argMax(
-                currency_exchange(
+                round(currency_exchange(            -- EUR, to the cent
                     payment_amount, 
                     processing_currency, 
                     'EUR', 
                     processed_on_date_utc, 
                     yesterday()
-                ),
+                ), 2),
                 processed_on_utc
             ) 
             as payment_amount_eur
