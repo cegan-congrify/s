@@ -5,7 +5,7 @@ from datetime import date
 from duckdb import ColumnExpression, ConstantExpression, DuckDBPyRelation
 
 from calcs.blacklist.dataset import BlacklistData
-from calcs.blacklist.model import BlackListModel
+from calcs.blacklist.model import BlackListModel, BlackListModels
 from calcs.blacklist.scoring import Scorer
 from calcs.blacklist.spec import BlackListSpec
 from calcs.blacklist.sql_runner import run_sql
@@ -110,4 +110,5 @@ def train(data: BlacklistData, lookbacks: list[int] = DAY_STRESS) -> dict[str, B
         model = train_one(data, fraud_type, lookbacks)
         if model is not None:
             models[fraud_type] = model
-    return models
+
+    return BlackListModels(models)

@@ -3,6 +3,7 @@ from typing import Iterable
 
 import numpy as np
 import pandas as pd
+from dataclasses import dataclass
 from duckdb import ColumnExpression, ConstantExpression, DuckDBPyRelation
 
 from calcs.blacklist.dataset import BlacklistData
@@ -192,3 +193,16 @@ class BlackListModel:
             "fraud_score": "Fraud Score",
         })
         return df.sort_values(by=["Fraud Score"])
+
+
+@dataclass(frozen=True)
+class BlackListModels:
+    in_data: dict[str: BlackListModel]
+
+    def get_fraud_type(self, fraud_type: str) -> BlackListModel:
+
+        fraud_types = list(self.in_data.keys())
+        if fraud_type not in fraud_types:
+            raise BlackListValueError(f"fraud_type must be one of {fraud_types}")
+
+        return self.in_data[fraud_type]
