@@ -5,3 +5,4 @@ pyarrow
 plotly
 nbformat>=4.2.0
 config_with_yaml
+nbstripout
